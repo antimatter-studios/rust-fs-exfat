@@ -993,6 +993,9 @@ jobs:
         # The wasm32 target, and wasm-bindgen-test-runner at the exact
         # wasm-bindgen version Cargo.lock resolved.
         run: chore tools:wasm
+      - name: Build the wasm test
+        # Keep cold Cargo compilation output outside the test tier's budget.
+        run: cargo test --locked --target wasm32-unknown-unknown --test wasm --no-run
       - name: chore test:wasm
         id: tier
         run: chore test:wasm
