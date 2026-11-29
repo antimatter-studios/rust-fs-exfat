@@ -525,12 +525,15 @@ tasks:
     # `ok` lines, 7 lines / 335 bytes, counted from its echo strings (its
     # output is constant): 51 / 2,837 on top of the 44 / 2,502 that CI run
     # 46193140417 measured. 53 / 3,000 leaves two lines and 163 bytes.
+    # tests/scripts/test-ci-cache-no-target.sh adds its `== name` line and
+    # one fixed PASS line, 2 lines / 162 bytes, counted the same way: 53 /
+    # 2,999. 55 / 3,150 leaves two lines and 151 bytes.
     cmds:
       - |
         set -eu
         # Several shell checks parse YAML; validate their shared Python dependency first.
         scripts/tools.sh --check >/dev/null
-        bash ../rust-fs-core/scripts/tier.sh --refuse-skips scripts scripts 53 3000 -- bash -c '
+        bash ../rust-fs-core/scripts/tier.sh --refuse-skips scripts scripts 55 3150 -- bash -c '
           set -eu
           for t in tests/scripts/*.sh; do
             echo "== $t"
