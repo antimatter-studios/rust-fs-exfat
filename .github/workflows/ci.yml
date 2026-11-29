@@ -427,6 +427,10 @@ jobs:
         with:
           name: fixtures
           path: rust-fs-exfat/test-disks
+      # The images arrive dense, and most of each is zeros: 1,292 MiB of images
+      # hold 116 MiB of data (CI run 46193140417's artifact).
+      - name: Make the downloaded images sparse, their SHA-256 unchanged
+        run: bash scripts/sparse-fixtures.sh test-disks
       - name: chore test:images
         id: tier
         run: chore test:images
@@ -518,6 +522,10 @@ jobs:
         with:
           name: fixtures
           path: rust-fs-exfat/test-disks
+      # The images arrive dense, and most of each is zeros: 1,292 MiB of images
+      # hold 116 MiB of data (CI run 46193140417's artifact).
+      - name: Make the downloaded images sparse, their SHA-256 unchanged
+        run: bash scripts/sparse-fixtures.sh test-disks
       - name: Make the runner's own exfatprogs unusable
         run: |
           set -eu
@@ -601,6 +609,10 @@ jobs:
         with:
           name: fixtures
           path: rust-fs-exfat/test-disks
+      # The images arrive dense, and most of each is zeros: 1,292 MiB of images
+      # hold 116 MiB of data (CI run 46193140417's artifact).
+      - name: Make the downloaded images sparse, their SHA-256 unchanged
+        run: bash scripts/sparse-fixtures.sh test-disks
       - name: chore test:vm
         id: tier
         run: chore test:vm
@@ -686,6 +698,10 @@ jobs:
         with:
           name: fixtures
           path: rust-fs-exfat/test-disks
+      # The images arrive dense, and most of each is zeros: 1,292 MiB of images
+      # hold 116 MiB of data (CI run 46193140417's artifact).
+      - name: Make the downloaded images sparse, their SHA-256 unchanged
+        run: bash scripts/sparse-fixtures.sh test-disks
       - name: chore test:images
         run: chore test:images
       - name: Keep the tier logs
