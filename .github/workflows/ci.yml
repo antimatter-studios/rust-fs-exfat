@@ -296,6 +296,25 @@ jobs:
         run: chore test:unit
       - name: chore lint
         run: chore lint
+      # EVERY TEST BY NAME, WITH ITS OUTCOME: tmp/logs/<tier>-outcomes.tsv,
+      # kept with the tier logs. The floors and budgets count tests; these lists
+      # name them, so two runs can be compared test by test with
+      # `scripts/test-outcomes.py compare`. It reads the tier logs and runs
+      # nothing, and it runs after a failing tier too, when the names of what
+      # failed matter most. A missing or incomplete log fails the step.
+      # The sizes it prints last are what the build and the fixtures hold on
+      # this runner's disk at the end of the job.
+      - name: List every test's outcome
+        if: ${{ !cancelled() && steps.tier.outcome != 'skipped' }}
+        run: |
+          set -u
+          status=0
+          for tier in unit; do
+            python3 scripts/test-outcomes.py list "tmp/logs/$tier.log" "tmp/logs/$tier-outcomes.tsv" || status=1
+          done
+          t="${CARGO_TARGET_DIR:-target}"
+          du -sh "$t" "$t"/*/deps test-disks tmp 2>/dev/null || true
+          exit "$status"
       - name: Keep the tier logs
         # A quiet tier writes its detail to tmp/logs/<tier>.log and prints a
         # verdict; without this the detail dies with the runner. Not before
@@ -305,7 +324,9 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: tier-logs-unit
-          path: rust-fs-exfat/tmp/logs/*.log
+          path: |
+            rust-fs-exfat/tmp/logs/*.log
+            rust-fs-exfat/tmp/logs/*-outcomes.tsv
           if-no-files-found: error
 
   fixtures-gate:
@@ -430,12 +451,33 @@ jobs:
       - name: chore test:images
         id: tier
         run: chore test:images
+      # EVERY TEST BY NAME, WITH ITS OUTCOME: tmp/logs/<tier>-outcomes.tsv,
+      # kept with the tier logs. The floors and budgets count tests; these lists
+      # name them, so two runs can be compared test by test with
+      # `scripts/test-outcomes.py compare`. It reads the tier logs and runs
+      # nothing, and it runs after a failing tier too, when the names of what
+      # failed matter most. A missing or incomplete log fails the step.
+      # The sizes it prints last are what the build and the fixtures hold on
+      # this runner's disk at the end of the job.
+      - name: List every test's outcome
+        if: ${{ !cancelled() && steps.tier.outcome != 'skipped' }}
+        run: |
+          set -u
+          status=0
+          for tier in images; do
+            python3 scripts/test-outcomes.py list "tmp/logs/$tier.log" "tmp/logs/$tier-outcomes.tsv" || status=1
+          done
+          t="${CARGO_TARGET_DIR:-target}"
+          du -sh "$t" "$t"/*/deps test-disks tmp 2>/dev/null || true
+          exit "$status"
       - name: Keep the tier logs
         if: always() && steps.tier.outcome != 'skipped'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: tier-logs-images
-          path: rust-fs-exfat/tmp/logs/*.log
+          path: |
+            rust-fs-exfat/tmp/logs/*.log
+            rust-fs-exfat/tmp/logs/*-outcomes.tsv
           if-no-files-found: error
 
   test-gate:
@@ -537,12 +579,33 @@ jobs:
         run: chore test:kernel
       - name: chore test:third
         run: chore test:third
+      # EVERY TEST BY NAME, WITH ITS OUTCOME: tmp/logs/<tier>-outcomes.tsv,
+      # kept with the tier logs. The floors and budgets count tests; these lists
+      # name them, so two runs can be compared test by test with
+      # `scripts/test-outcomes.py compare`. It reads the tier logs and runs
+      # nothing, and it runs after a failing tier too, when the names of what
+      # failed matter most. A missing or incomplete log fails the step.
+      # The sizes it prints last are what the build and the fixtures hold on
+      # this runner's disk at the end of the job.
+      - name: List every test's outcome
+        if: ${{ !cancelled() && steps.tier.outcome != 'skipped' }}
+        run: |
+          set -u
+          status=0
+          for tier in oracle kernel third; do
+            python3 scripts/test-outcomes.py list "tmp/logs/$tier.log" "tmp/logs/$tier-outcomes.tsv" || status=1
+          done
+          t="${CARGO_TARGET_DIR:-target}"
+          du -sh "$t" "$t"/*/deps test-disks tmp 2>/dev/null || true
+          exit "$status"
       - name: Keep the tier logs
         if: always() && steps.tier.outcome != 'skipped'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: tier-logs-test
-          path: rust-fs-exfat/tmp/logs/*.log
+          path: |
+            rust-fs-exfat/tmp/logs/*.log
+            rust-fs-exfat/tmp/logs/*-outcomes.tsv
           if-no-files-found: error
 
   suite-in-vm-gate:
@@ -604,12 +667,33 @@ jobs:
       - name: chore test:vm
         id: tier
         run: chore test:vm
+      # EVERY TEST BY NAME, WITH ITS OUTCOME: tmp/logs/<tier>-outcomes.tsv,
+      # kept with the tier logs. The floors and budgets count tests; these lists
+      # name them, so two runs can be compared test by test with
+      # `scripts/test-outcomes.py compare`. It reads the tier logs and runs
+      # nothing, and it runs after a failing tier too, when the names of what
+      # failed matter most. A missing or incomplete log fails the step.
+      # The sizes it prints last are what the build and the fixtures hold on
+      # this runner's disk at the end of the job.
+      - name: List every test's outcome
+        if: ${{ !cancelled() && steps.tier.outcome != 'skipped' }}
+        run: |
+          set -u
+          status=0
+          for tier in vm; do
+            python3 scripts/test-outcomes.py list "tmp/logs/$tier.log" "tmp/logs/$tier-outcomes.tsv" || status=1
+          done
+          t="${CARGO_TARGET_DIR:-target}"
+          du -sh "$t" "$t"/*/deps test-disks tmp 2>/dev/null || true
+          exit "$status"
       - name: Keep the tier logs
         if: always() && steps.tier.outcome != 'skipped'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: tier-logs-suite-in-vm
-          path: rust-fs-exfat/tmp/logs/*.log
+          path: |
+            rust-fs-exfat/tmp/logs/*.log
+            rust-fs-exfat/tmp/logs/*-outcomes.tsv
           if-no-files-found: error
 
   test-arm64-gate:
@@ -688,13 +772,34 @@ jobs:
           path: rust-fs-exfat/test-disks
       - name: chore test:images
         run: chore test:images
+      # EVERY TEST BY NAME, WITH ITS OUTCOME: tmp/logs/<tier>-outcomes.tsv,
+      # kept with the tier logs. The floors and budgets count tests; these lists
+      # name them, so two runs can be compared test by test with
+      # `scripts/test-outcomes.py compare`. It reads the tier logs and runs
+      # nothing, and it runs after a failing tier too, when the names of what
+      # failed matter most. A missing or incomplete log fails the step.
+      # The sizes it prints last are what the build and the fixtures hold on
+      # this runner's disk at the end of the job.
+      - name: List every test's outcome
+        if: ${{ !cancelled() && steps.tier.outcome != 'skipped' }}
+        run: |
+          set -u
+          status=0
+          for tier in unit images; do
+            python3 scripts/test-outcomes.py list "tmp/logs/$tier.log" "tmp/logs/$tier-outcomes.tsv" || status=1
+          done
+          t="${CARGO_TARGET_DIR:-target}"
+          du -sh "$t" "$t"/*/deps test-disks tmp 2>/dev/null || true
+          exit "$status"
       - name: Keep the tier logs
         # Not before the tier ran: there is no log then (rust-fs-ext4 #306).
         if: always() && steps.tier.outcome != 'skipped'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: tier-logs-test-arm64
-          path: rust-fs-exfat/tmp/logs/*.log
+          path: |
+            rust-fs-exfat/tmp/logs/*.log
+            rust-fs-exfat/tmp/logs/*-outcomes.tsv
           if-no-files-found: error
 
   oracle-macos-gate:
@@ -762,12 +867,35 @@ jobs:
         run: chore test:images
       - name: chore test:oracle-macos
         run: chore test:oracle-macos
+      # EVERY TEST BY NAME, WITH ITS OUTCOME: tmp/logs/<tier>-outcomes.tsv,
+      # kept with the tier logs. The floors and budgets count tests; these lists
+      # name them, so two runs can be compared test by test with
+      # `scripts/test-outcomes.py compare`. It reads the tier logs and runs
+      # nothing, and it runs after a failing tier too, when the names of what
+      # failed matter most. A missing or incomplete log fails the step.
+      # The sizes it prints last are what the build and the fixtures hold on
+      # this runner's disk at the end of the job.
+      # oracle-macos.log is not listed: test:oracle-macos runs tests/oracle/device.rs
+      # twice, under two filters, and the list refuses a target that ran twice.
+      - name: List every test's outcome
+        if: ${{ !cancelled() && steps.tier.outcome != 'skipped' }}
+        run: |
+          set -u
+          status=0
+          for tier in unit images; do
+            python3 scripts/test-outcomes.py list "tmp/logs/$tier.log" "tmp/logs/$tier-outcomes.tsv" || status=1
+          done
+          t="${CARGO_TARGET_DIR:-target}"
+          du -sh "$t" "$t"/*/deps test-disks tmp 2>/dev/null || true
+          exit "$status"
       - name: Keep the tier logs
         if: always() && steps.tier.outcome != 'skipped'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: tier-logs-oracle-macos
-          path: rust-fs-exfat/tmp/logs/*.log
+          path: |
+            rust-fs-exfat/tmp/logs/*.log
+            rust-fs-exfat/tmp/logs/*-outcomes.tsv
           if-no-files-found: error
 
   package-gate:
@@ -1003,12 +1131,33 @@ jobs:
       - name: chore test:wasm
         id: tier
         run: chore test:wasm
+      # EVERY TEST BY NAME, WITH ITS OUTCOME: tmp/logs/<tier>-outcomes.tsv,
+      # kept with the tier logs. The floors and budgets count tests; these lists
+      # name them, so two runs can be compared test by test with
+      # `scripts/test-outcomes.py compare`. It reads the tier logs and runs
+      # nothing, and it runs after a failing tier too, when the names of what
+      # failed matter most. A missing or incomplete log fails the step.
+      # The sizes it prints last are what the build and the fixtures hold on
+      # this runner's disk at the end of the job.
+      - name: List every test's outcome
+        if: ${{ !cancelled() && steps.tier.outcome != 'skipped' }}
+        run: |
+          set -u
+          status=0
+          for tier in wasm; do
+            python3 scripts/test-outcomes.py list "tmp/logs/$tier.log" "tmp/logs/$tier-outcomes.tsv" || status=1
+          done
+          t="${CARGO_TARGET_DIR:-target}"
+          du -sh "$t" "$t"/*/deps test-disks tmp 2>/dev/null || true
+          exit "$status"
       - name: Keep the tier logs
         if: always() && steps.tier.outcome != 'skipped'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: tier-logs-wasm
-          path: rust-fs-exfat/tmp/logs/*.log
+          path: |
+            rust-fs-exfat/tmp/logs/*.log
+            rust-fs-exfat/tmp/logs/*-outcomes.tsv
           if-no-files-found: error
 
   cli-gate:

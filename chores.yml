@@ -534,12 +534,16 @@ tasks:
     # 2,287 bytes over fourteen files on top of #208 (2026-11-14, macOS).
     # #247's sibling worktree check measured 44 lines / 2,502 bytes on
     # local macOS (2026-11-24); 46 / 2,650 leaves two lines and 148 bytes.
+    # tests/scripts/test-outcomes.sh adds its `== name` line and six fixed
+    # `ok` lines, 7 lines / 335 bytes, counted from its echo strings (its
+    # output is constant): 51 / 2,837 on top of the 44 / 2,502 that CI run
+    # 46193140417 measured. 53 / 3,000 leaves two lines and 163 bytes.
     cmds:
       - |
         set -eu
         # Several shell checks parse YAML; validate their shared Python dependency first.
         scripts/tools.sh --check >/dev/null
-        bash ../rust-fs-core/scripts/tier.sh --refuse-skips scripts scripts 46 2650 -- bash -c '
+        bash ../rust-fs-core/scripts/tier.sh --refuse-skips scripts scripts 53 3000 -- bash -c '
           set -eu
           for t in tests/scripts/*.sh; do
             echo "== $t"
