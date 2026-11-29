@@ -540,7 +540,9 @@ tasks:
     # 46193140417 measured. 53 / 3,000 leaves two lines and 163 bytes.
     # CI run 46487626794 measured 53 / 2,889. The one-stream check of the
     # guest suite adds one `ok` line, 71 bytes, counted from its echo string:
-    # 54 / 2,960. 62 / 3,400 is about 15% over that.
+    # 54 / 2,960. tests/scripts/test-ci-cache-no-target.sh adds its `== name`
+    # line and one fixed PASS line, 2 lines / 162 bytes, counted the same way:
+    # 56 / 3,122. 62 / 3,400 leaves six lines and 278 bytes.
     cmds:
       - |
         set -eu
