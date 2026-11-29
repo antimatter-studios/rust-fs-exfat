@@ -129,6 +129,22 @@ lto = "thin"
 inherits = "release"
 lto = false
 
+# No debug info in the dev profile, and so in the test profile, which
+# inherits it. The unit tier builds 25 test programs in the test profile
+# (`Running` lines in CI run 46193140417's unit log, whose `Finished` line
+# says `test` profile [unoptimized + debuginfo]), and each program carries
+# the DWARF of the whole crate and its dependencies, on a self-hosted runner
+# whose work volume is evicted past 10 GiB. It is set on dev, not on test
+# alone: `chore build` (`cargo build --all-targets`, the dev profile) builds
+# every test program before the tier, so the tier's log holds no compile,
+# and that holds only while the two profiles are the same. A panic still
+# names its file and line: that comes from the panic's location, compiled
+# into the program, not from debug info. Overflow checks and debug
+# assertions are separate settings, and stay. For a debugger, build with
+# CARGO_PROFILE_DEV_DEBUG=true.
+[profile.dev]
+debug = false
+
 [[test]]
 name = "images"
 path = "tests/images.rs"
