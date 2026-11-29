@@ -252,6 +252,14 @@ tier = next((i for i, r in enumerate(unit_runs) if "test:unit" in chore_tasks(r)
 if guard is None or tier is None or guard > tier:
     problems.append("the unit job does not refuse fixture images before its tier runs")
 
+wasm_runs = [s.get("run") or "" for s in steps(jobs.get("wasm", {}))]
+build = next((i for i, r in enumerate(wasm_runs) if r.strip() ==
+              "cargo test --locked --target wasm32-unknown-unknown --test wasm --no-run"), None)
+tools = next((i for i, r in enumerate(wasm_runs) if "tools:wasm" in chore_tasks(r)), None)
+tier = next((i for i, r in enumerate(wasm_runs) if "test:wasm" in chore_tasks(r)), None)
+if build is None or tools is None or tier is None or not tools < build < tier:
+    problems.append("the wasm job must build its test after tools and before the tier")
+
 for wf, doc in workflows.items():
     for jname, job in (doc.get("jobs") or {}).items():
         for s in steps(job):
