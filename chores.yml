@@ -534,12 +534,16 @@ tasks:
     # 2,287 bytes over fourteen files on top of #208 (2026-11-14, macOS).
     # #247's sibling worktree check measured 44 lines / 2,502 bytes on
     # local macOS (2026-11-24); 46 / 2,650 leaves two lines and 148 bytes.
+    # The cache guard adds its banner and verdict. On origin/main 77e00b6
+    # the tier measured 46 lines / 2,554 bytes before and 48 / 2,716
+    # after. The cache PR budget of 55 / 3,150 leaves seven lines
+    # and 434 bytes above the new measurement.
     cmds:
       - |
         set -eu
         # Several shell checks parse YAML; validate their shared Python dependency first.
         scripts/tools.sh --check >/dev/null
-        bash ../rust-fs-core/scripts/tier.sh --refuse-skips scripts scripts 46 2650 -- bash -c '
+        bash ../rust-fs-core/scripts/tier.sh --refuse-skips scripts scripts 55 3150 -- bash -c '
           set -eu
           for t in tests/scripts/*.sh; do
             echo "== $t"
