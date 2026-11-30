@@ -7,7 +7,9 @@
 //!
 //! Checksums would stop a mutated input at the first comparison, so the directory
 //! and image targets recompute them and try the input both ways. Nothing here
-//! opens a device or a host path.
+//! opens a device or a host path other than the volumes it makes for itself,
+//! which are sparse files in the temporary directory (`FileVolume`), never
+//! images held in memory.
 #![allow(dead_code)]
 
 #[path = "../../tests/support/mod.rs"]
@@ -34,7 +36,9 @@ use fs_exfat::timestamp::{Timestamp, Timestamps};
 use fs_exfat::volume::{ReadLimits, Volume};
 use std::collections::HashSet;
 use std::sync::OnceLock;
-use support::{file_set, metadata_volume, put16, put32, put64, seal_boot, seal_set, Bytes};
+use support::{
+    file_set, metadata_volume, put16, put32, put64, seal_boot, seal_set, FileVolume, VOLUME_BYTES,
+};
 
 pub fn boot_sector(data: &[u8]) -> bool {
     let permissive = fs_exfat::primitives::BootSector::parse(data).ok();
@@ -360,17 +364,18 @@ fn check_timestamp(timestamp: &Timestamp) {
 /// A region of 0xff makes the rest of the input one path to look up.
 pub fn image(data: &[u8]) -> bool {
     let (image, path) = patched_image(data);
+    let device = image.read_only();
     // The deviation report runs on every patch, accepted or not, and only ever
     // points inside the volume.
-    let deviations = spec_deviations(Bytes(image.clone()));
+    let deviations = spec_deviations(device.clone());
     for deviation in &deviations.found {
         assert_eq!(deviation.section, deviation.rule.section());
         assert!(
-            deviation.offset + deviation.length <= image.len() as u64,
+            deviation.offset + deviation.length <= image.len(),
             "{deviation:?}"
         );
     }
-    let Ok(volume) = Volume::open_with_limits(Bytes(image), IMAGE_LIMITS) else {
+    let Ok(volume) = Volume::open_with_limits(device, IMAGE_LIMITS) else {
         return false;
     };
     let mut budget = 256;
@@ -401,7 +406,8 @@ const IMAGE_LIMITS: ReadLimits = ReadLimits {
 
 /// What `check` says of the unpatched template, for the gate to hold it to.
 pub fn pristine_report() -> CheckReport {
-    let volume = Volume::open_with_limits(Bytes(template().to_vec()), IMAGE_LIMITS).unwrap();
+    let image = volume_with(template());
+    let volume = Volume::open_with_limits(image.read_only(), IMAGE_LIMITS).unwrap();
     check(&volume).unwrap()
 }
 
@@ -530,7 +536,8 @@ fn reseal_sets(data: &mut [u8], upcase: &UpcaseTable) {
 fn geometry() -> &'static (BootSector, UpcaseTable) {
     static GEOMETRY: OnceLock<(BootSector, UpcaseTable)> = OnceLock::new();
     GEOMETRY.get_or_init(|| {
-        let mut sector = support::volume(9);
+        // The boot sector alone: `BootSector::parse` reads its first 512 bytes.
+        let mut sector = support::volume(9).read(0, 512);
         put64(&mut sector, 72, 0x80000);
         put32(&mut sector, 84, 300);
         put32(&mut sector, 88, 512);
@@ -554,6 +561,11 @@ const DEEP: usize = 38 * SECTOR;
 const CHAIN_SECOND: usize = 39 * SECTOR;
 const FLAT: usize = 40 * SECTOR;
 
+/// The template's structures and every region a patch may name, the image
+/// target's and the salvage target's: the first 44 sectors. Past them the
+/// template reads as zeros.
+const TEMPLATE_BYTES: usize = 44 * SECTOR;
+
 /// Everything on the template a decoder reads, in the order a patch names it.
 const REGIONS: [(usize, usize); 6] = [
     (0, SECTOR),
@@ -568,10 +580,14 @@ const REGIONS: [(usize, usize); 6] = [
 /// contiguous directory whose child's set straddles a cluster boundary, a FAT-linked
 /// directory, a fragmented file with a reduced valid length, a contiguous file and
 /// an empty one. Each cluster is 512 bytes, cluster N at sector 30 + N.
+///
+/// What is kept is its first [`TEMPLATE_BYTES`], 22 KiB of structures a case
+/// patches in memory before [`volume_with`] puts them on a volume of its own;
+/// the rest of the 2 MiB volume is zeros, so it is never held.
 fn template() -> &'static [u8] {
     static TEMPLATE: OnceLock<Vec<u8>> = OnceLock::new();
     TEMPLATE.get_or_init(|| {
-        let mut data = metadata_volume();
+        let mut data = metadata_volume().read(0, TEMPLATE_BYTES);
         for (cluster, value) in [
             (5, 6),
             (6, 0xffff_ffff),
@@ -615,12 +631,20 @@ fn template() -> &'static [u8] {
     })
 }
 
-fn patched_image(input: &[u8]) -> (Vec<u8>, String) {
+fn patched_image(input: &[u8]) -> (FileVolume, String) {
     let mut image = template().to_vec();
     let (flags, rest) = input.split_first().map_or((0, input), |(f, r)| (*f, r));
     let path = apply_patches(&mut image, &REGIONS, rest);
     seal(&mut image, flags);
-    (image, path)
+    (volume_with(&image), path)
+}
+
+/// A 2 MiB volume on disk, the template's size, holding `structures` from its
+/// start and zeros after them, as the template does.
+fn volume_with(structures: &[u8]) -> FileVolume {
+    let volume = FileVolume::new("fuzz-image", VOLUME_BYTES);
+    volume.write(0, structures);
+    volume
 }
 
 /// Copies each `region:u8 offset:u16 count:u8 bytes[count]` patch into its

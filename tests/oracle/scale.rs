@@ -336,8 +336,8 @@ fn macos_agrees_that_a_vendor_allocations_cluster_is_not_lost() {
     vendor[0] = 0xe1;
     vendor[1] = 1;
     vendor[2..18].fill(0x5a);
-    base::put32(&mut vendor, 20, owned);
-    base::put64(&mut vendor, 24, 512);
+    base::put32(&mut vendor[..], 20, owned);
+    base::put64(&mut vendor[..], 24, 512);
     set.extend_from_slice(&vendor);
     base::seal_set(&mut set);
     image.allocate(first);

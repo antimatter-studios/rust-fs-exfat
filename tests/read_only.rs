@@ -1,4 +1,4 @@
-use fs_core::BlockRead;
+use fs_core::{BlockRead, FileDevice};
 use fs_exfat::device::Reader;
 use std::sync::{Arc, Mutex};
 
@@ -71,16 +71,19 @@ fn empty_read_at_end_does_not_reach_device() {
     assert!(calls.lock().unwrap().is_empty());
 }
 
+/// A volume on disk read as a raw device with `sector`-byte logical blocks.
 struct RawDevice {
-    bytes: Vec<u8>,
+    volume: support::FileVolume,
+    device: Arc<FileDevice>,
     sector: usize,
     calls: Calls,
 }
 
 impl RawDevice {
-    fn new(bytes: Vec<u8>, sector: usize) -> Self {
+    fn new(volume: support::FileVolume, sector: usize) -> Self {
         Self {
-            bytes,
+            device: volume.read_only(),
+            volume,
             sector,
             calls: Arc::new(Mutex::new(Vec::new())),
         }
@@ -94,20 +97,37 @@ impl BlockRead for RawDevice {
         if !offset.is_multiple_of(self.sector as u64) || !output.len().is_multiple_of(self.sector) {
             return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput).into());
         }
-        output.copy_from_slice(&self.bytes[offset as usize..offset as usize + output.len()]);
-        Ok(())
+        self.device.read_at(offset, output)
     }
 
     fn size_bytes(&self) -> u64 {
-        self.bytes.len() as u64
+        self.volume.len()
     }
+}
+
+/// `image` at `offset` in a volume of whole `sector`-byte blocks whose other
+/// bytes are A5h, copied on disk a mebibyte at a time.
+fn placed(image: &support::FileVolume, offset: usize, sector: usize) -> support::FileVolume {
+    let length = (image.len() as usize + offset).div_ceil(sector) * sector;
+    let volume = support::base::blank("placed", length as u64);
+    volume.write(0, &vec![0xa5; offset]);
+    let end = offset + image.len() as usize;
+    volume.write(end as u64, &vec![0xa5; length - end]);
+    let chunk = fs_core::test_support::CHUNK as u64;
+    let mut at = 0;
+    while at < image.len() {
+        let count = chunk.min(image.len() - at);
+        volume.write(offset as u64 + at, &image.read(at, count as usize));
+        at += count;
+    }
+    volume
 }
 
 #[test]
 fn raw_sector_reads_cross_boundaries_and_keep_bounds() {
     for sector in [512, 1024, 2048, 4096, 8192] {
         let bytes: Vec<_> = (0..sector * 3).map(|index| (index % 251) as u8).collect();
-        let device = RawDevice::new(bytes.clone(), sector);
+        let device = RawDevice::new(support::base::on_disk("raw", &bytes), sector);
         let calls = device.calls.clone();
         let reader = Reader::new(device);
         let mut output = vec![0; sector + 7];
@@ -149,8 +169,7 @@ fn raw_device_alignment_is_applied_before_volume_offsets() {
     for sector in [512, 4096, 8192] {
         for offset in [0, 512, 4096] {
             let image = support::image();
-            let mut bytes = vec![0xa5; (image.len() + offset).div_ceil(sector) * sector];
-            bytes[offset..offset + image.len()].copy_from_slice(&image);
+            let bytes = placed(&image, offset, sector);
             let volume =
                 fs_exfat::interface::open_device(RawDevice::new(bytes, sector), offset as u64)
                     .unwrap();
@@ -174,7 +193,7 @@ fn raw_device_rejects_unaligned_volume_offsets_without_io() {
 #[test]
 fn alignment_probes_remain_within_incomplete_devices() {
     for length in [512, 1536, 4096] {
-        let device = RawDevice::new(vec![0; length], 8192);
+        let device = RawDevice::new(support::base::blank("raw", length as u64), 8192);
         let reader = Reader::new(device);
         let error = reader.read_at((length - 1) as u64, &mut [0]).unwrap_err();
         assert!(

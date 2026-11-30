@@ -9,11 +9,10 @@ use fs_exfat::write::{NewEntry, WriteVolume};
 use fs_exfat::Error;
 use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
-use write_support::{format, Layout, Memory};
+use write_support::{format, Disk, FileVolume, Layout};
 
-fn mounted(layout: &Layout) -> (WriteVolume<Memory>, Memory) {
-    let (image, _) = format(layout);
-    let device = Memory::new(image);
+fn mounted(layout: &Layout) -> (WriteVolume<Disk>, Disk) {
+    let (device, _) = format(layout);
     (WriteVolume::mount(device.clone()).unwrap(), device)
 }
 
@@ -34,7 +33,7 @@ fn contents<Device: BlockRead>(volume: &Volume<Device>, path: &str) -> Vec<u8> {
 
 /// Every path and its bytes, or None for a directory, as the strict reader
 /// sees the volume after it has been unmounted and opened afresh.
-fn tree(image: Vec<u8>) -> BTreeMap<String, Option<Vec<u8>>> {
+fn tree(image: FileVolume) -> BTreeMap<String, Option<Vec<u8>>> {
     fn walk<Device: BlockRead>(
         volume: &Volume<Device>,
         prefix: &str,
@@ -51,7 +50,7 @@ fn tree(image: Vec<u8>) -> BTreeMap<String, Option<Vec<u8>>> {
             }
         }
     }
-    let volume = Volume::open(Memory::new(image)).unwrap();
+    let volume = Volume::open(Disk::new(image)).unwrap();
     let mut out = BTreeMap::new();
     walk(&volume, "", volume.root_directory().unwrap(), &mut out);
     out

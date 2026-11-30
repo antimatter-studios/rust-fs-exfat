@@ -598,6 +598,8 @@ pub fn upcase_entry(first: u32, table: &[u8]) -> Vec<u8> {
 mod tests {
     use super::*;
 
+    // The builder's own output, compared as built: the encoder under test
+    // returns its image in memory.
     #[test]
     fn default_builder_has_the_same_bytes_as_new() {
         assert_eq!(Builder::default().image, Builder::new().image);

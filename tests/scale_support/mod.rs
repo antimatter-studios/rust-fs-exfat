@@ -56,7 +56,9 @@ impl Image {
         assert!(upcase_first < clusters + 2);
         file.set_len(heap_sector * 512 + u64::from(upcase_first - 1) * cluster_size)
             .unwrap();
-        let mut boot = base::volume(9);
+        // The main boot region of the boot tests' volume, rewritten for this
+        // geometry: twelve sectors in memory, never the volume.
+        let mut boot = base::volume(9).read(0, 12 * 512);
         base::put64(
             &mut boot,
             72,
@@ -67,19 +69,19 @@ impl Image {
         base::put32(&mut boot, 92, clusters);
         boot[109] = (cluster_size / 512).ilog2() as u8;
         base::seal_boot(&mut boot, 512);
-        boot.copy_within(..12 * 512, 12 * 512);
-        file.write_all_at(&boot[..24 * 512], 0).unwrap();
+        file.write_all_at(&boot, 0).unwrap();
+        file.write_all_at(&boot, 12 * 512).unwrap();
         let heap = heap_sector * 512;
         let bitmap = heap + u64::from(bitmap_first - 2) * cluster_size;
         let mut root = [0; 64];
         root[0] = 0x81;
-        base::put32(&mut root, 20, bitmap_first);
-        base::put64(&mut root, 24, bitmap_length);
+        base::put32(&mut root[..], 20, bitmap_first);
+        base::put64(&mut root[..], 24, bitmap_length);
         let upcase = base::upcase_bytes();
         root[32] = 0x82;
-        base::put32(&mut root, 36, fs_exfat::metadata::checksum32(&upcase));
-        base::put32(&mut root, 52, upcase_first);
-        base::put64(&mut root, 56, upcase.len() as u64);
+        base::put32(&mut root[..], 36, fs_exfat::metadata::checksum32(&upcase));
+        base::put32(&mut root[..], 52, upcase_first);
+        base::put64(&mut root[..], 56, upcase.len() as u64);
         file.write_all_at(&root, heap).unwrap();
         file.write_all_at(&upcase, heap + u64::from(upcase_first - 2) * cluster_size)
             .unwrap();
