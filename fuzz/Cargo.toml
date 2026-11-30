@@ -132,3 +132,7 @@ path = "fuzz_targets/plan.rs"
 test = false
 doc = false
 bench = false
+
+# TEMPORARY, until rust-fs-core 0.5.2 is on crates.io, as in ../Cargo.toml.
+[patch.crates-io]
+rust-fs-core = { git = "https://github.com/antimatter-studios/rust-fs-core", branch = "feat/test-support-file-volume" }
