@@ -53,6 +53,12 @@ libc = "0.2.191"
 [workspace]
 exclude = ["fuzz"]
 
+# TEMPORARY, until rust-fs-core 0.5.2 is on crates.io: test_support::FileVolume
+# and the salvage kit's SourceDriver come from rust-fs-core#548. Replaced by
+# `=0.5.2` and removed before this merges.
+[patch.crates-io]
+rust-fs-core = { git = "https://github.com/antimatter-studios/rust-fs-core", branch = "feat/test-support-file-volume" }
+
 [[test]]
 name = "integration"
 path = "tests/main.rs"
