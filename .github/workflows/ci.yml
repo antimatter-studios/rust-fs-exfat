@@ -137,6 +137,10 @@ env:
   RUSTUP_TOOLCHAIN: 1.95.0
   CARGO_TERM_COLOR: never
   CHORE_VERSION: "0.19.0"
+  # Keep the shared guest within the runner's 4 GiB per-job limit. The
+  # harness's default profile boots 8 GiB, and a Ryzen runner running the
+  # guest suite in it stops answering.
+  FLTH_SHARED_MEMORY: 2G
   # ci-ok-gate only picks ci-ok's runner and carries `if: always()` like ci-ok;
   # it is not a job whose result the aggregate judges.
   CI_GATE_NON_GATING: ci-ok-gate

@@ -25,6 +25,9 @@ nobody is using it. Guest memory, CPUs, disk and idle deadline are host settings
 `FLTH_SHARED_DEADLINE`), not consumer `[vm]` settings.
 A CI runner is thrown away when its job ends, and the guest ends with it, so
 no CI job stops the guest or checks that it is down.
+The CI and release workflows set `FLTH_SHARED_MEMORY: 2G`, so that a job and
+its guest stay within the 4 GiB a Ryzen runner allows; the harness's default
+profile boots 8 GiB. `tests/scripts/test-shared-guest.sh` holds both to it.
 
 ## CI
 

@@ -21,5 +21,11 @@ for task in ("fixtures", "test:vm"):
         f"a {task} timeout must not stop another consumer's guest"
 assert "session cargo test" in (root / "scripts/test.sh").read_text(), \
     "each test tier must retain its own harness session"
+# A Ryzen runner stops a job above 4 GiB, guest included, and the harness's
+# default profile boots 8 GiB there.
+for name in ("ci.yml", "release.yml"):
+    workflow = yaml.safe_load((root / ".github/workflows" / name).read_text())
+    assert workflow["env"].get("FLTH_SHARED_MEMORY") == "2G", \
+        f"{name} must size the shared guest at 2G"
 PY
 echo "shared guest: config and lifecycle agree"
