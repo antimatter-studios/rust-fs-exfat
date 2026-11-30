@@ -8,7 +8,7 @@
 
 #![allow(deprecated)]
 
-use crate::write_support::Memory;
+use crate::write_support::{Disk, FileVolume};
 use fs_core::BlockRead;
 use fs_exfat::mkfs::{self, FormatOptions};
 use fs_exfat::primitives::{find_sets, inspect_structures, read_structures, Limits, StructureCopy};
@@ -25,9 +25,9 @@ fn content(seed: u32, length: usize) -> Vec<u8> {
         .collect()
 }
 
-/// The same files, formatted and written at the given sector size.
-fn volume(sector: u32) -> Vec<u8> {
-    let device = Memory::new(vec![0; VOLUME_BYTES as usize]);
+/// The same files, formatted and written at the given sector size, on disk.
+fn volume(sector: u32) -> Disk {
+    let device = Disk::blank("sectors", VOLUME_BYTES);
     mkfs::format(
         &device,
         &FormatOptions {
@@ -47,41 +47,20 @@ fn volume(sector: u32) -> Vec<u8> {
         .write_file("/dir/inner.bin", &content(3, 9_000))
         .unwrap();
     mounted.unmount().unwrap();
-    device.snapshot()
+    device
 }
 
-struct Source(Vec<u8>);
-
-impl BlockRead for Source {
-    fn read_at(&self, offset: u64, output: &mut [u8]) -> fs_core::Result<()> {
-        let start = offset as usize;
-        output.copy_from_slice(self.0.get(start..start + output.len()).ok_or(
-            fs_core::Error::OutOfBounds {
-                offset,
-                len: output.len() as u64,
-                size: self.0.len() as u64,
-            },
-        )?);
-        Ok(())
-    }
-
-    fn size_bytes(&self) -> u64 {
-        self.0.len() as u64
-    }
-}
-
-fn structures(image: &[u8]) -> Result<StructureCopy, fs_exfat::primitives::StructureError> {
+fn structures(image: &FileVolume) -> Result<StructureCopy, fs_exfat::primitives::StructureError> {
     read_structures(|offset, output| {
-        let start = offset as usize;
-        output.copy_from_slice(&image[start..start + output.len()]);
+        output.copy_from_slice(&image.read(offset, output.len()));
         Ok(())
     })
 }
 
 /// Every live file and directory the salvage adapter finds: name, size and the
 /// SHA-256 of the bytes its extents hold, in name order.
-fn listing(image: &[u8]) -> Vec<(String, bool, u64, String)> {
-    let source = Source(image.to_vec());
+fn listing(image: &FileVolume) -> Vec<(String, bool, u64, String)> {
+    let source = image.read_only();
     let adapter = ExfatSalvage::probe(&source);
     let mut found = Vec::new();
     adapter
@@ -120,8 +99,8 @@ fn the_structure_reader_opens_a_4096_byte_sector_volume() {
     let geometry = inspect_structures(&copy).expect("and its structures decode");
     assert_eq!(geometry.boot.bytes_per_sector(), 4096);
     assert_eq!(copy.main.len(), 12 * 4096, "the boot region is 12 sectors");
-    assert_eq!(copy.backup, image[12 * 4096..24 * 4096]);
-    assert_eq!(copy.main, image[..12 * 4096]);
+    assert_eq!(copy.backup, image.read(12 * 4096, 12 * 4096));
+    assert_eq!(copy.main, image.read(0, 12 * 4096));
     assert_eq!(
         copy.fat.len() as u64,
         u64::from(geometry.boot.fat_length) * 4096,
@@ -129,7 +108,7 @@ fn the_structure_reader_opens_a_4096_byte_sector_volume() {
     );
     assert_eq!(
         copy.fat,
-        image[geometry.boot.fat_offset as usize * 4096..][..copy.fat.len()],
+        image.read(u64::from(geometry.boot.fat_offset) * 4096, copy.fat.len()),
     );
     assert_eq!(
         geometry.boot_check.main_stored, geometry.boot_check.main_computed,
@@ -143,7 +122,7 @@ fn the_structure_reader_opens_a_4096_byte_sector_volume() {
     let root = geometry.root_clusters[0];
     let root_position = (u64::from(geometry.boot.cluster_heap_offset) * 4096
         + u64::from(root - 2) * geometry.boot.cluster_size()) as usize;
-    assert_eq!(copy.root[..64], image[root_position..root_position + 64]);
+    assert_eq!(copy.root[..64], image.read(root_position as u64, 64)[..]);
 }
 
 #[test]

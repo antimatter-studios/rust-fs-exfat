@@ -3,17 +3,17 @@ use crate::support;
 use fs_exfat::directory;
 use fs_exfat::volume::{ReadLimits, Volume};
 use fs_exfat::Error;
-use support::{file_set, metadata_volume, put32, Bytes};
+use support::{edit8, file_set, metadata_volume, put32, Patch};
 
 #[test]
 fn strict_chain_policy_preserves_budget_and_damage_diagnostics() {
     let mut data = metadata_volume();
-    data[33 * 512] |= 0x18;
+    edit8(&mut data, 33 * 512, |byte| byte | 0x18);
     put32(&mut data, 24 * 512 + 5 * 4, 6);
     put32(&mut data, 24 * 512 + 6 * 4, 5);
     for maximum in [1, 2, 3] {
         let volume = Volume::open_with_limits(
-            Bytes(data.clone()),
+            data.read_only(),
             ReadLimits {
                 max_metadata_bytes: 512,
                 max_chain_clusters: maximum,
@@ -22,7 +22,7 @@ fn strict_chain_policy_preserves_budget_and_damage_diagnostics() {
         .unwrap();
         assert_eq!(volume.limits().max_chain_clusters, maximum);
         assert_eq!(volume.limits().max_metadata_bytes, 512);
-        assert_eq!(volume.root_bytes(), &data[32 * 512..33 * 512]);
+        assert_eq!(volume.root_bytes(), &data.get(32 * 512, 512)[..]);
         for first in [0, 1, 102, u32::MAX] {
             assert!(matches!(
                 volume.cluster_chain(first),
@@ -72,7 +72,7 @@ fn strict_chain_policy_preserves_budget_and_damage_diagnostics() {
     put32(&mut data, 24 * 512 + 3 * 4, 5);
     put32(&mut data, 24 * 512 + 5 * 4, u32::MAX);
     assert!(matches!(
-        Volume::open(Bytes(data)),
+        Volume::open(data.read_only()),
         Err(Error::Invalid("system stream chain length"))
     ));
 }

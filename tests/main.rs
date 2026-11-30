@@ -18,7 +18,6 @@ mod check;
 mod cli;
 #[cfg(feature = "cli")]
 mod cli_write;
-mod compact_image;
 #[cfg(feature = "test-support")]
 mod conformance;
 mod directory;

@@ -1,0 +1,32 @@
+# Block devices defined under tests/ and fuzz/shared/, and zeroed buffers of 64 KiB or more
+# written out in numbers. Disk images belong on disk: a test's volume is a
+# fs_core::test_support::FileVolume, never bytes in memory. Every entry says what the type or
+# buffer holds, and its reason must start with "On disk: ", "Toy: " (one structure, under
+# 64 KiB) or "Not a disk image: ".
+# path<TAB>type name, or exact source line of a buffer<TAB>occurrences<TAB>reason; stale entries fail the guard.
+tests/check/scale.rs	BoundedReads	1	On disk: a FileDevice over the scale volume's file, failing reads from one offset.
+tests/file/scale.rs	FailedChainRead	1	On disk: borrows the scale volume's file (scale_support Image), failing one read.
+tests/file.rs	Observed	1	On disk: a FileVolume's device, recording each read's offset.
+tests/mkfs.rs	Disk	2	On disk: a FileVolume's device, recording the formatter's writes and flushes.
+tests/read_only.rs	ReadOnly	1	Not a disk image: holds no bytes; counts calls and answers every read with zeros.
+tests/read_only.rs	RawDevice	1	On disk: a FileVolume's device that refuses transfers not aligned to its sector.
+tests/read_only.rs	FailedDevice	1	Not a disk image: holds no bytes; every read fails with a given error.
+tests/salvage.rs	OnDisk	1	On disk: a FileVolume and its device, kept together so the file outlives every read.
+tests/salvage.rs	Failing	1	On disk: an OnDisk volume whose reads fail over given extents.
+tests/salvage_cases/plans.rs	Recording	1	On disk: an OnDisk volume recording each read's extent.
+tests/scale_support/mod.rs	Image	1	On disk: the scale volume's sparse file, read through its File.
+tests/support/image.rs	Image	1	On disk: an image file opened read-only, read through its File.
+tests/wasm.rs	Memory	1	No files: wasm32-unknown-unknown has no filesystem; the native build of the same test reads a FileVolume.
+tests/write_support/cuts.rs	CutDevice	2	On disk: writes into cuts.rs Image, refusing sectors past a cut.
+tests/write_support/cuts.rs	Image	1	On disk: a fixture file, with only the sectors a cut script wrote held over it.
+tests/write_support/mod.rs	Disk	2	On disk: a FileVolume's device with the write tests' faults, alignment and read counts.
+fuzz/shared/recovery.rs	Faulty	1	On disk: a per-case FileVolume (or the computed Pattern) whose reads fail at given offsets.
+fuzz/shared/recovery.rs	Pattern	1	Not a disk image: holds no bytes; computes each byte from its offset.
+fuzz/shared/writer.rs	Failing	2	On disk: a write_support Disk with injected write and flush failures.
+tests/fixture_support/mod.rs	let mut buffer = vec![0; 1 << 20];	2	Not a disk image: a 1 MiB chunk buffer, hashing a file a chunk at a time.
+tests/oracle/interfaces.rs	let mut buffer = vec![0; 65536];	1	Not a disk image: a 64 KiB read buffer, hashing a file through the C API a chunk at a time.
+tests/oracle/listing.rs	let mut buffer = vec![0; 1 << 20];	1	Not a disk image: a 1 MiB chunk buffer, hashing a file a chunk at a time.
+tests/oracle/mkfs.rs	let (mut left, mut right) = (vec![0; 1 << 20], vec![0; 1 << 20]);	2	Not a disk image: two 1 MiB chunk buffers, comparing two image files a chunk at a time.
+tests/primitive_cases/audit_streams.rs	let mut bytes = vec![0; 65536 + 16];	1	Not a disk image: one 64 KiB FAT window and a word past it, read through a callback.
+tests/primitive_cases/audit_streams.rs	let mut bytes = vec![0; 65536];	1	Not a disk image: one 64 KiB FAT window, read through a callback.
+tests/salvage.rs	let mut image = vec![0u8; 3 << 20];	1	Not a disk image: the slice find_sets takes, two entry sets 1 MiB apart in zeros, built for its one call and dropped; the scan over the same bytes reads a FileVolume.

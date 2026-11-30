@@ -2,25 +2,27 @@
 mod scale;
 use crate::support;
 
-use fs_core::BlockRead;
+use fs_core::{BlockRead, FileDevice};
 use fs_exfat::volume::Volume;
 use std::sync::{Arc, Mutex};
-use support::{file_set, metadata_volume, put32, put64, seal_set, Bytes};
+use support::{edit8, file_set, fill, metadata_volume, put32, put64, seal_set, FileVolume, Patch};
 
-fn image(contiguous: bool, valid: u64) -> Vec<u8> {
+fn image(contiguous: bool, valid: u64) -> FileVolume {
     let mut data = metadata_volume();
-    data[33 * 512] |= if contiguous { 0x18 } else { 0x28 };
+    edit8(&mut data, 33 * 512, |byte| {
+        byte | if contiguous { 0x18 } else { 0x28 }
+    });
     let mut set = file_set("file.bin", 0x20, 5, 1024, contiguous);
     put64(&mut set, 40, valid);
     seal_set(&mut set);
-    data[32 * 512 + 96..32 * 512 + 96 + set.len()].copy_from_slice(&set);
+    data.set(32 * 512 + 96, &set);
     if !contiguous {
         put32(&mut data, 24 * 512 + 5 * 4, 7);
         put32(&mut data, 24 * 512 + 7 * 4, 0xffff_ffff);
     }
-    data[35 * 512..36 * 512].fill(0xa5);
+    fill(&mut data, 35 * 512, 512, 0xa5);
     let second = if contiguous { 36 } else { 37 };
-    data[second * 512..(second + 1) * 512].fill(0x5a);
+    fill(&mut data, second * 512, 512, 0x5a);
     data
 }
 
@@ -28,7 +30,7 @@ fn image(contiguous: bool, valid: u64) -> Vec<u8> {
 fn contiguous_files_ignore_free_and_bad_fat_entries() {
     let mut data = image(true, 1024);
     put32(&mut data, 24 * 512 + 5 * 4, 0xffff_fff7);
-    let volume = Volume::open(Bytes(data)).unwrap();
+    let volume = Volume::open(data.read_only()).unwrap();
     let entry = volume.root_directory().unwrap().remove(0);
     let file = volume.open_file(&entry).unwrap();
     assert_eq!(file.len(), 1024);
@@ -42,7 +44,8 @@ fn contiguous_files_ignore_free_and_bad_fat_entries() {
 
 #[test]
 fn fragmented_files_follow_the_fat_instead_of_physical_neighbors() {
-    let volume = Volume::open(Bytes(image(false, 1024))).unwrap();
+    let data = image(false, 1024);
+    let volume = Volume::open(data.read_only()).unwrap();
     let entry = volume.root_directory().unwrap().remove(0);
     let file = volume.open_file(&entry).unwrap();
     let mut output = [0; 1024];
@@ -55,7 +58,8 @@ fn fragmented_files_follow_the_fat_instead_of_physical_neighbors() {
 fn valid_data_length_never_exposes_uninitialized_bytes() {
     for contiguous in [false, true] {
         for valid in [0, 1, 511, 512, 513, 1024] {
-            let volume = Volume::open(Bytes(image(contiguous, valid))).unwrap();
+            let data = image(contiguous, valid);
+            let volume = Volume::open(data.read_only()).unwrap();
             let entry = volume.root_directory().unwrap().remove(0);
             let file = volume.open_file(&entry).unwrap();
             let mut output = [0xff; 1024];
@@ -70,7 +74,7 @@ fn valid_data_length_never_exposes_uninitialized_bytes() {
 }
 
 struct Observed {
-    data: Bytes,
+    data: Arc<FileDevice>,
     reads: Arc<Mutex<Vec<u64>>>,
 }
 
@@ -88,8 +92,9 @@ impl BlockRead for Observed {
 #[test]
 fn invalid_tail_and_eof_reads_do_not_touch_the_device() {
     let reads = Arc::new(Mutex::new(Vec::new()));
+    let data = image(true, 513);
     let volume = Volume::open(Observed {
-        data: Bytes(image(true, 513)),
+        data: data.read_only(),
         reads: reads.clone(),
     })
     .unwrap();
@@ -114,21 +119,21 @@ fn allocation_short_long_cyclic_and_free_chains_are_refused() {
     for value in [0, 0xffff_ffff, 5, 4] {
         let mut data = image(false, 1024);
         put32(&mut data, 24 * 512 + 5 * 4, value);
-        let volume = Volume::open(Bytes(data)).unwrap();
+        let volume = Volume::open(data.read_only()).unwrap();
         let entry = volume.root_directory().unwrap().remove(0);
         assert!(volume.open_file(&entry).is_err());
     }
     let mut data = image(true, 1024);
-    data[33 * 512] &= !0x10;
-    let volume = Volume::open(Bytes(data)).unwrap();
+    edit8(&mut data, 33 * 512, |byte| byte & !0x10);
+    let volume = Volume::open(data.read_only()).unwrap();
     assert!(volume
         .open_file(&volume.root_directory().unwrap()[0])
         .is_err());
     let mut data = image(false, 1024);
-    data[33 * 512] |= 0x10;
+    edit8(&mut data, 33 * 512, |byte| byte | 0x10);
     put32(&mut data, 24 * 512 + 7 * 4, 6);
     put32(&mut data, 24 * 512 + 6 * 4, 0xffff_ffff);
-    let volume = Volume::open(Bytes(data)).unwrap();
+    let volume = Volume::open(data.read_only()).unwrap();
     assert!(volume
         .open_file(&volume.root_directory().unwrap()[0])
         .is_err());
@@ -136,7 +141,8 @@ fn allocation_short_long_cyclic_and_free_chains_are_refused() {
 
 #[test]
 fn empty_files_and_directories_have_distinct_open_semantics() {
-    let volume = Volume::open(Bytes(metadata_volume())).unwrap();
+    let data = metadata_volume();
+    let volume = Volume::open(data.read_only()).unwrap();
     let empty = fs_exfat::directory::parse(
         &file_set("empty", 0x20, 0, 0, false),
         volume.boot(),

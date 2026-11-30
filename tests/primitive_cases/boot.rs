@@ -1,14 +1,20 @@
-use crate::support::{put32, seal_boot, volume};
+use crate::support::{put32, seal_boot, volume, VOLUME_BYTES};
 use fs_exfat::primitives::{BootRegion, BootSector, BootSectorHeader};
+
+/// The main and backup boot regions of [`volume`], the structures these
+/// primitives parse: 24 sectors in memory, read from the volume on disk.
+fn regions(shift: u8) -> Vec<u8> {
+    volume(shift).read(0, 24 << shift)
+}
 
 #[test]
 fn damaged_boot_headers_return_fields_and_identity_flags() {
     for shift in 9..=12 {
         for offset in [0, 3, 11, 510] {
-            let mut bytes = volume(shift);
+            let mut bytes = regions(shift);
             bytes[offset] ^= 1;
             let header = BootSectorHeader::parse(&bytes).unwrap();
-            assert_eq!(header.sector.volume_length, bytes.len() as u64 >> shift);
+            assert_eq!(header.sector.volume_length, VOLUME_BYTES >> shift);
             assert_eq!(header.sector.bytes_per_sector_shift, shift);
             assert_eq!(header.sector.cluster_count, 100);
             assert_eq!(header.jump_valid, offset != 0);
@@ -23,7 +29,7 @@ fn damaged_boot_headers_return_fields_and_identity_flags() {
 
 #[test]
 fn zero_boot_geometry_is_returned_without_validation() {
-    let mut bytes = volume(9);
+    let mut bytes = regions(9);
     bytes[64..113].fill(0);
     seal_boot(&mut bytes, 512);
     let region = BootRegion::parse(&bytes, 512).unwrap();
@@ -53,7 +59,7 @@ fn wrong_backup_checksums_return_raw_words_and_invalid_flags() {
     for shift in 9..=12 {
         let sector = 1usize << shift;
         for word_offset in [0, 4, sector - 4] {
-            let mut bytes = volume(shift);
+            let mut bytes = regions(shift);
             let (main, backup) = bytes.split_at_mut(sector * 12);
             let main = BootRegion::parse(main, sector).unwrap();
             assert!(main.checksum_valid);
@@ -82,7 +88,7 @@ fn damaged_extended_signatures_are_reported_without_rejection() {
     for shift in 9..=12 {
         let sector = 1usize << shift;
         for index in 1..=8 {
-            let mut bytes = volume(shift);
+            let mut bytes = regions(shift);
             bytes[(index + 1) * sector - 1] ^= 1;
             seal_boot(&mut bytes, sector);
             let region = BootRegion::parse(&bytes, sector).unwrap();
@@ -95,7 +101,7 @@ fn damaged_extended_signatures_are_reported_without_rejection() {
 
 #[test]
 fn boot_primitives_report_truncation_and_sector_size_errors() {
-    let bytes = volume(9);
+    let bytes = regions(9);
     for length in 0..512 {
         assert!(BootSectorHeader::parse(&bytes[..length]).is_err());
     }
@@ -107,7 +113,7 @@ fn boot_primitives_report_truncation_and_sector_size_errors() {
     }
     for shift in 9..=12 {
         let sector = 1usize << shift;
-        let bytes = volume(shift);
+        let bytes = regions(shift);
         for length in [0, 511, sector * 11 - 1, sector * 11, sector * 12 - 1] {
             assert_eq!(
                 BootRegion::parse(&bytes[..length], sector)
