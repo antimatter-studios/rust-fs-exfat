@@ -5,21 +5,23 @@ mod write_support;
 #[path = "support/image.rs"]
 mod image_support;
 
+use fs_core::{BlockDevice, BlockRead, FileDevice};
 use fs_exfat::capi::*;
 use std::ffi::{c_int, c_void, CStr, CString};
 use std::path::PathBuf;
 use std::ptr;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::Mutex;
-use write_support::{format, Layout};
+use std::sync::Arc;
+use write_support::{format, FileVolume, Layout};
 
+/// A copy of a formatted volume, on disk, that the C ABI opens by path.
 struct Scratch {
     directory: PathBuf,
     image: PathBuf,
 }
 
 impl Scratch {
-    fn new(bytes: &[u8]) -> Self {
+    fn new(volume: &FileVolume) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("tmp")
@@ -30,7 +32,7 @@ impl Scratch {
             ));
         std::fs::create_dir_all(&directory).unwrap();
         let image = directory.join("volume.img");
-        std::fs::write(&image, bytes).unwrap();
+        image_support::sparse_copy(volume.path(), &image);
         Self { directory, image }
     }
 }
@@ -77,7 +79,7 @@ fn a_path_mount_for_writing_is_dirty_until_a_checked_unmount() {
         assert_eq!(fs_exfat_flush(handle), 0, "{}", last_error());
         assert_eq!(fs_exfat_umount_checked(handle), 0, "{}", last_error());
     }
-    image_support::assert_bytes(&scratch.image, &image);
+    image_support::assert_equal(&scratch.image, image.path());
 }
 
 #[test]
@@ -98,8 +100,8 @@ fn a_read_only_mount_refuses_flush_and_closes_cleanly() {
 
 #[test]
 fn a_dirty_volume_and_an_unaligned_offset_are_refused() {
-    let (mut image, _) = format(&Layout::default());
-    image[106] = 2;
+    let (image, _) = format(&Layout::default());
+    image.write(106, &[2]);
     let scratch = Scratch::new(&image);
     let path = CString::new(scratch.image.to_str().unwrap()).unwrap();
     unsafe {
@@ -108,13 +110,52 @@ fn a_dirty_volume_and_an_unaligned_offset_are_refused() {
         assert!(fs_exfat_mount_rw(path.as_ptr(), 1).is_null());
         assert!(fs_exfat_mount_rw(ptr::null(), 0).is_null());
     }
-    image_support::assert_bytes(&scratch.image, &image);
+    image_support::assert_equal(&scratch.image, image.path());
 }
 
+/// The callbacks' disk: a volume on disk, read and written through a device
+/// of its own.
 struct Source {
-    bytes: Mutex<Vec<u8>>,
+    volume: FileVolume,
+    device: Arc<FileDevice>,
     writes: AtomicUsize,
     flushes: AtomicUsize,
+}
+
+impl Source {
+    fn new(volume: FileVolume) -> Self {
+        let device = volume.device();
+        Self {
+            volume,
+            device,
+            writes: AtomicUsize::new(0),
+            flushes: AtomicUsize::new(0),
+        }
+    }
+
+    fn holds(&self, offset: u64, length: usize) -> bool {
+        offset
+            .checked_add(length as u64)
+            .is_some_and(|end| end <= self.volume.len())
+    }
+}
+
+/// `prefix` bytes of 0xee and then `image`, as a volume on disk: copied a
+/// mebibyte at a time.
+fn behind_a_prefix(prefix: usize, image: &FileVolume) -> FileVolume {
+    let volume = FileVolume::new("callbacks", prefix as u64 + image.len());
+    volume.write(0, &vec![0xee; prefix]);
+    let chunk = 1 << 20;
+    let mut at = 0u64;
+    while at < image.len() {
+        let count = (image.len() - at).min(chunk) as usize;
+        let bytes = image.read(at, count);
+        if bytes.iter().any(|byte| *byte != 0) {
+            volume.write(prefix as u64 + at, &bytes);
+        }
+        at += count as u64;
+    }
+    volume
 }
 
 unsafe extern "C" fn read(
@@ -124,11 +165,13 @@ unsafe extern "C" fn read(
     length: usize,
 ) -> c_int {
     let source = unsafe { &*(context.cast::<Source>()) };
-    let bytes = source.bytes.lock().unwrap();
-    let Some(data) = bytes.get(offset as usize..offset as usize + length) else {
+    if !source.holds(offset, length) {
         return 5;
-    };
-    unsafe { ptr::copy_nonoverlapping(data.as_ptr(), output, length) };
+    }
+    let output = unsafe { std::slice::from_raw_parts_mut(output, length) };
+    if source.device.read_at(offset, output).is_err() {
+        return 5;
+    }
     0
 }
 
@@ -142,11 +185,13 @@ unsafe extern "C" fn write(
     if !offset.is_multiple_of(512) || !length.is_multiple_of(512) {
         return 7;
     }
-    let mut bytes = source.bytes.lock().unwrap();
-    let Some(target) = bytes.get_mut(offset as usize..offset as usize + length) else {
+    if !source.holds(offset, length) {
         return 6;
-    };
-    unsafe { ptr::copy_nonoverlapping(data, target.as_mut_ptr(), length) };
+    }
+    let data = unsafe { std::slice::from_raw_parts(data, length) };
+    if source.device.write_at(offset, data).is_err() {
+        return 6;
+    }
     source.writes.fetch_add(1, Ordering::SeqCst);
     0
 }
@@ -165,16 +210,11 @@ unsafe extern "C" fn failing_write(_: *mut c_void, _: u64, _: *const u8, _: usiz
 fn callback_mounts_write_whole_sectors_and_flush_through_the_callbacks() {
     let (image, geometry) = format(&Layout::default());
     let offset = 4096u64;
-    let mut bytes = vec![0xee; offset as usize];
-    bytes.extend_from_slice(&image);
-    let source = Source {
-        bytes: Mutex::new(bytes.clone()),
-        writes: AtomicUsize::new(0),
-        flushes: AtomicUsize::new(0),
-    };
+    let bytes = behind_a_prefix(offset as usize, &image);
+    let source = Source::new(bytes.snapshot());
     let config = FsExfatRwCallbacks {
         context: ptr::from_ref(&source).cast_mut().cast(),
-        size_bytes: bytes.len() as u64,
+        size_bytes: bytes.len(),
         read: Some(read),
         write: Some(write),
         flush: Some(flush),
@@ -182,13 +222,13 @@ fn callback_mounts_write_whole_sectors_and_flush_through_the_callbacks() {
     unsafe {
         let handle = fs_exfat_mount_rw_with_callbacks(&config, offset);
         assert!(!handle.is_null(), "{}", last_error());
-        assert_eq!(source.bytes.lock().unwrap()[offset as usize + 106], 2);
+        assert_eq!(source.volume.read(offset + 106, 1)[0], 2);
         assert!(source.flushes.load(Ordering::SeqCst) >= 1);
         assert_eq!(fs_exfat_flush(handle), 0);
         assert_eq!(fs_exfat_umount_checked(handle), 0, "{}", last_error());
     }
     assert!(source.writes.load(Ordering::SeqCst) >= 2);
-    assert_eq!(*source.bytes.lock().unwrap(), bytes);
+    assert_eq!(source.volume.differences(&bytes, 512), Vec::<u64>::new());
     let _ = geometry;
 
     let refusing = FsExfatRwCallbacks {
@@ -205,7 +245,7 @@ fn callback_mounts_write_whole_sectors_and_flush_through_the_callbacks() {
         assert!(fs_exfat_mount_rw_with_callbacks(&missing, offset).is_null());
         assert!(fs_exfat_mount_rw_with_callbacks(ptr::null(), 0).is_null());
     }
-    assert_eq!(*source.bytes.lock().unwrap(), bytes);
+    assert_eq!(source.volume.differences(&bytes, 512), Vec::<u64>::new());
 }
 
 fn read_back(handle: *const FsExfat, path: &str, length: usize) -> Vec<u8> {

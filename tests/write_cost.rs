@@ -8,21 +8,20 @@ mod write_support;
 
 use fs_exfat::volume::Volume;
 use fs_exfat::write::WriteVolume;
-use write_support::{format, Layout, Memory};
+use write_support::{format, Disk, Layout};
 
 const MIB: usize = 1024 * 1024;
 
-fn mounted(layout: &Layout) -> (WriteVolume<Memory>, Memory) {
-    let (image, _) = format(layout);
-    let device = Memory::new(image);
+fn mounted(layout: &Layout) -> (WriteVolume<Disk>, Disk) {
+    let (device, _) = format(layout);
     (WriteVolume::mount(device.clone()).unwrap(), device)
 }
 
 /// The device reads `step` makes: calls and bytes.
 fn cost(
-    volume: &mut WriteVolume<Memory>,
-    device: &Memory,
-    step: impl FnOnce(&mut WriteVolume<Memory>),
+    volume: &mut WriteVolume<Disk>,
+    device: &Disk,
+    step: impl FnOnce(&mut WriteVolume<Disk>),
 ) -> (u64, u64) {
     let before = device.read_count();
     step(volume);
@@ -56,7 +55,9 @@ fn a_write_reads_no_more_at_the_end_of_a_deep_path() {
 }
 
 /// A 256 MiB file written in 1 MiB calls, with a one-cluster file grown
-/// between them so that the large one is a FAT chain of 256 runs.
+/// between them so that the large one is a FAT chain of 256 runs. The
+/// 272 MiB volume is a sparse file: only the mebibyte being written is in
+/// memory.
 #[test]
 fn a_256_mib_fat_chained_file_written_in_1_mib_calls_reads_the_same_per_call() {
     let layout = Layout {
@@ -144,6 +145,6 @@ fn ten_thousand_files_in_one_directory_read_the_same_per_file() {
         batches[1]
     );
     volume.unmount().unwrap();
-    let image = Volume::open(Memory::new(device.snapshot())).unwrap();
+    let image = Volume::open(Disk::new(device.snapshot())).unwrap();
     assert_eq!(image.root_directory().unwrap().len(), 10_000);
 }

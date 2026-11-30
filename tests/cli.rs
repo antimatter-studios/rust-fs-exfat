@@ -279,11 +279,8 @@ fn fsck_lists_spec_deviations_apart_from_its_verdict() {
 /// the builder that leaves the shell suite's copy stale fails here.
 #[test]
 fn the_cli_tiers_sample_volume_is_the_one_these_tests_build() {
-    use sha2::{Digest, Sha256};
-    let digest: String = Sha256::digest(interface_support::image())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let image = interface_support::image();
+    let digest = image_support::digest(image.path());
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cli/sample.img.sha256");
     let expected = format!("{digest}\n");
     let recorded = std::fs::File::open(path).unwrap();
