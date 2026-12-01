@@ -14,7 +14,7 @@ and checks a minimum executed count. Logs stay in tmp/logs/.
 
 ## Shared Linux guest
 
-The Linux tiers pin fs-linux-test-harness v0.7.0 and always join the host's
+The Linux tiers pin fs-linux-test-harness v0.12.0 and always join the host's
 shared guest. No directory export is needed: each run attaches its own worktree
 at `/repo` and its own share at `/share`. A tier or fixture build ends only its
 own session; the guest stays up for subsequent runs and other consumers.
@@ -25,6 +25,9 @@ nobody is using it. Guest memory, CPUs, disk and idle deadline are host settings
 `FLTH_SHARED_DEADLINE`), not consumer `[vm]` settings.
 A CI runner is thrown away when its job ends, and the guest ends with it, so
 no CI job stops the guest or checks that it is down.
+The CI and release workflows set `FLTH_SHARED_MEMORY: 2G`, so that a job and
+its guest stay within the 4 GiB a Ryzen runner allows; the harness's default
+profile boots 8 GiB. `tests/scripts/test-shared-guest.sh` holds both to it.
 
 ## CI
 
@@ -57,8 +60,8 @@ measured 34,300-byte cap covers this case without another budget increase.
 | Tier | Measured output | Budget | Executed floor |
 |---|---|---|---|
 | unit | 2026-11-13 (#178), 3ed71ee: 406 passing tests, 567 lines / 33768 bytes with three slow-test notices; earlier c60274f (#173), 402 tests: local macOS 564 lines / 33931 bytes, CI Linux 560 / 32902 and macOS 560 / 32903 | 570 lines, 34300 bytes; three lines above the 406-test measurement for timing diagnostics, with the byte cap retained | 150 |
-| images | CI run 43105817721, ubuntu, cold build: 95 lines, 3328 bytes; 2026-11-11 (#122), local macOS, cold build: 53 lines, 2025 bytes, 7 tests over 14 fixtures; 14 lines warm | 98 lines, 3500 bytes | 7 |
-| oracle | 2026-11-13 (#139), macOS host and HVF guest, incremental build including #129 and #130: 107 lines, 7943 bytes, 6 tests; the historical CI cold/warm difference adds 83 lines, 2721 bytes: 190 lines, 10664 bytes cold; the formatter alone adds 15 lines, 1475 bytes; 2026-11-14 (#185), the same host, release build with 39 Compiling lines: 149 lines, 9566 bytes, 7 tests; the write-kind checkpoints add 10 lines, 1135 bytes: 200 lines, 11799 bytes cold; 2026-11-14 (#188), the same host, warm release build with one Compiling line: 123 lines, 9379 bytes, 8 tests; the block-cut matrix adds 12 lines, 967 bytes: 212 lines, 12766 bytes cold | 220 lines, 13150 bytes | 8 |
+| images | CI run 43105817721, ubuntu, cold build: 95 lines, 3328 bytes; 2026-11-11 (#122), local macOS, cold build: 53 lines, 2025 bytes, 7 tests over 14 fixtures; 14 lines warm; CI run 46220774400, job 141216325579, crates mirror: 96 lines, 4467 bytes, all tests passed | 98 lines, 5100 bytes | 8 |
+| oracle | 2026-11-13 (#139), macOS host and HVF guest, incremental build including #129 and #130: 107 lines, 7943 bytes, 6 tests; the historical CI cold/warm difference adds 83 lines, 2721 bytes: 190 lines, 10664 bytes cold; the formatter alone adds 15 lines, 1475 bytes; 2026-11-14 (#185), the same host, release build with 39 Compiling lines: 149 lines, 9566 bytes, 7 tests; the write-kind checkpoints add 10 lines, 1135 bytes: 200 lines, 11799 bytes cold; 2026-11-14 (#188), the same host, warm release build with one Compiling line: 123 lines, 9379 bytes, 8 tests; the block-cut matrix adds 12 lines, 967 bytes: 212 lines, 12766 bytes cold; CI run 46220774400, job 141216357592, crates mirror: 210 lines, 13628 bytes, all tests passed | 220 lines, 15550 bytes | 8 |
 | kernel | 2026-11-13 (#139), macOS host and HVF guest, incremental build including #129 and #130: 114 lines, 8718 bytes, 7 tests; the historical cold/warm difference adds 39 lines, 1232 bytes: 153 lines, 9950 bytes cold; the formatter alone adds 15 lines, 1639 bytes; 2026-11-14 (#186), the same host, release build with 1 Compiling line: 136 lines, 12319 bytes, 9 tests; the write matrix adds 24 lines, 3834 bytes: 177 lines, 13784 bytes cold | 186 lines, 14150 bytes | 9 |
 | third | 2026-11-13 (#187), local macOS/HVF guest, nine passing tests, incremental build: 253 lines, 21408 bytes; historical cold-build addition 38 lines, 1165 bytes gives 291 lines, 22573 bytes; 2026-11-14 on top of #188, cold release build with 39 Compiling lines: 289 lines, 22370 bytes | 320 lines, 27000 bytes | 9 |
 | vm | 2026-11-11 the whole suite in the guest (#126), local macOS HVF guest, warm: 625 lines, 38742 bytes, 411 tests with the write layers; CI's fresh guest adds the toolchain install and a whole build, about 60 lines, 3.5 KB | 860 lines, 51000 bytes | 388 |

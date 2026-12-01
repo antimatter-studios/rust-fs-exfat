@@ -102,7 +102,17 @@ vars:
   # one. The shared guest is sized by a host resource profile.
   # v0.9.1: a macOS host needs the virtiofsd port 1.14.0.1 or newer, and a
   # grep check under pipefail no longer fails on its own match.
-  LINUX_HARNESS_REF: v0.9.1
+  # v0.10.0: a call waiting on a run's virtiofsd that has gone or stopped
+  # answering fails within FLTH_WATCHDOG_TREE_SECS instead of hanging.
+  # v0.11.0: guest test concurrency follows the resource profile, and each
+  # guest run gets a private disk-backed temporary directory.
+  # v0.11.1: ci-setup-linux.sh leaves an already read-write /dev/kvm alone,
+  # so a runner with no udev daemon passes setup.
+  # v0.11.2: a run profile's preparation waits for a slow QEMU exit instead
+  # of forcing the guest down and refusing the profile.
+  # v0.12.0: runner setup refreshes only the Ubuntu and HashiCorp package
+  # indexes, so another vendor's outage cannot block installing the VM host.
+  LINUX_HARNESS_REF: v0.12.0
 
 # The harness's consumer tasks, as `chore vm:<task>`. OPTIONAL because the
 # harness is a sibling that `chore siblings` itself checks out: without it
@@ -273,10 +283,12 @@ tasks:
     # Merge-group run 44977021810 (ubuntu, cold build) measured 97 lines /
     # 3,516 bytes with the shared layers' tests, 16 bytes over 3,500. The
     # byte ceiling is 3,900, about 11% above that run; the line ceiling stays.
+    # CI run 46220774400, job 141216325579: 96 lines / 4,467 bytes,
+    # all tests passing with the crates mirror. 5,100 bytes leaves 14%.
     # FLOOR: eight tests, every one of them.
     cmds:
       - test-disks/build-fixtures.sh --check
-      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-skips --refuse-ignored images images 98 3900 -- cargo test --locked --profile test-opt --features cli,test-support --test images'
+      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-skips --refuse-ignored images images 98 5100 -- cargo test --locked --profile test-opt --features cli,test-support --test images'
       - bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored images 8
   test:oracle:
     desc: 'exfatprogs judges every fixture: fsck.exfat -n and dump.exfat, every call made inside the harness VM'
@@ -306,13 +318,15 @@ tasks:
     # at 123 lines / 9,379 bytes for all eight tests, macOS host and HVF
     # guest, warm release build with one Compiling line. 212 / 12,766 cold;
     # 220 / 13,150 keeps the eight lines and about 380 bytes of headroom.
+    # CI run 46220774400, job 141216357592: 210 lines / 13,628 bytes,
+    # all tests passing with the crates mirror. 15,550 bytes leaves 14%.
     # FLOOR: all eight tests, including #129's allocation/free cycle, #130's
     # writer tree and producer check, #139's ten formatted volumes, #185's
     # checkpoint after every kind of write and #188's block-cut matrix.
     cmds:
       - scripts/tools.sh --check
       - test-disks/build-fixtures.sh --check
-      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-skips --refuse-ignored oracle oracle 220 13150 -- scripts/test.sh --locked --profile test-opt --features cli,test-support --test exfatprogs -- --show-output'
+      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-skips --refuse-ignored oracle oracle 220 15550 -- scripts/test.sh --locked --profile test-opt --features cli,test-support --test exfatprogs -- --show-output'
       - bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored oracle 8
   test:kernel:
     desc: 'THE KERNEL is the judge: every fixture loop-mounted read-only and walked in the guest, against the strict reader and salvage'
