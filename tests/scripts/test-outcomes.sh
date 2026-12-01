@@ -97,4 +97,15 @@ else
     ok "a log with no tests is refused"
 fi
 
+# The harness guest returns stdout and stderr as two streams, and nothing keeps
+# their order on the way back: cargo's `Running` line (stderr) can land inside
+# another target's tests (stdout), even in the middle of one line. So the guest
+# suite sends both down one pipe, where cargo's own order holds.
+runs=$(grep -E '^[[:space:]]*cargo test ' "$REPO/scripts/guest-suite.sh")
+if [ -n "$runs" ] && ! grep -qv ' 2>&1$' <<< "$runs"; then
+    ok "the guest suite sends cargo's headers and the tests down one stream"
+else
+    fail "the guest suite sends cargo's headers and the tests down one stream"
+fi
+
 [ "$fails" -eq 0 ]

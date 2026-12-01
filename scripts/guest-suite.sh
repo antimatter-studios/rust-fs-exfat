@@ -64,6 +64,11 @@ started=$(date +%s)
 mkdir -p tmp
 mountpoint -q /repo/tmp || mount -t tmpfs -o mode=1777 rust-fs-exfat-tmp /repo/tmp
 export TMPDIR=/repo/tmp
-cargo test --locked --profile test-opt --no-fail-fast --features cli,test-support "${targets[@]}" "$@"
-cargo test --locked --profile test-opt --all-features --doc
+# ONE STREAM. Cargo writes each target's `Running` line to stderr and the
+# tests write to stdout. The harness carries the two back separately and does
+# not keep their order, and scripts/test-outcomes.py names each test by the
+# header above it (run 46487626794: tests/salvage.rs's header landed inside
+# tests/read_only.rs's tests). `2>&1` here puts both in one pipe, in order.
+cargo test --locked --profile test-opt --no-fail-fast --features cli,test-support "${targets[@]}" "$@" 2>&1
+cargo test --locked --profile test-opt --all-features --doc 2>&1
 echo "== in-guest suite: $(( $(date +%s) - started ))s"
