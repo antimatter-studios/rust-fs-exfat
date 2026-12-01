@@ -546,6 +546,8 @@ tasks:
     # output is constant). On origin/main 59ab935 the tier measured 57
     # lines / 3,124 bytes with it (Linux, 2026-12-04); 64 / 3,600 leaves
     # seven lines and 476 bytes, the same room the cache guard left.
+    # The one-stream check of the guest suite adds one `ok` line: 58 /
+    # 3,195 measured the same way, which 64 / 3,600 still holds.
     cmds:
       - |
         set -eu
