@@ -552,10 +552,8 @@ fn a_loop_device_over_nothing_that_can_be_named_stops_a_device_not_an_image() {
     let img = w.image("v.img");
     w.attach("loop0", 0, &w.dir.join("gone (deleted)"), 0, 0);
     w.unknown(&a, "cannot tell what /dev/loop0 is attached to");
-    assert_eq!(
-        w.allowed(&img, 0).notes,
-        ["cannot tell what /dev/loop0 is attached to"]
-    );
+    // Nothing says that it is about this file, and the file has its lock.
+    assert_eq!(w.allowed(&img, 0).notes, [""; 0]);
 }
 
 /// Review point 4: a partition's claim does not cover what is past its end.
