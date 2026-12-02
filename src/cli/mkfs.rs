@@ -225,7 +225,13 @@ fn guid_text(guid: Option<[u8; 16]>) -> Json {
     }
 }
 
-fn report(layout: &Layout, label: Option<String>, guid: Option<[u8; 16]>, dry_run: bool) -> Json {
+fn report(
+    layout: &Layout,
+    label: Option<String>,
+    guid: Option<[u8; 16]>,
+    dry_run: bool,
+    notes: &[String],
+) -> Json {
     Json::object([
         ("dry_run", Json::from(dry_run)),
         ("bytes_per_sector", Json::from(layout.bytes_per_sector())),
@@ -258,6 +264,10 @@ fn report(layout: &Layout, label: Option<String>, guid: Option<[u8; 16]>, dry_ru
             "oem_parameters_preserved",
             Json::from(layout.oem_parameters_preserved),
         ),
+        (
+            "notes",
+            Json::Arr(notes.iter().map(|n| Json::from(n.as_str())).collect()),
+        ),
     ])
 }
 
@@ -284,7 +294,13 @@ pub(super) fn run(matches: &ArgMatches) -> Result<Outcome, CliError> {
             .label
             .as_ref()
             .map(|units| String::from_utf16_lossy(units));
-        return Ok(Outcome::report(report(&layout, label, layout.guid, true)));
+        return Ok(Outcome::report(report(
+            &layout,
+            label,
+            layout.guid,
+            true,
+            &[],
+        )));
     }
     let end = options.size_bytes.unwrap_or(u64::MAX);
     let claimed = if exists {
@@ -300,9 +316,8 @@ pub(super) fn run(matches: &ArgMatches) -> Result<Outcome, CliError> {
         write_claim::Error::Io(error) => io_failed(error, target),
         error => CliError::failed(error.message(target)),
     })?;
-    for note in device.notes() {
-        eprintln!("mkfs.exfat: {}: note: {note}", target.display());
-    }
+    // In the report: the other stream holds an error and nothing else.
+    let notes = device.notes().to_vec();
     let layout = mkfs::format(&device, &options).map_err(refused)?;
     drop(device);
     // The report comes from the volume as the strict reader sees it.
@@ -319,5 +334,6 @@ pub(super) fn run(matches: &ArgMatches) -> Result<Outcome, CliError> {
         metadata.label.clone(),
         metadata.guid,
         false,
+        &notes,
     )))
 }

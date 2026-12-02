@@ -380,6 +380,7 @@ fn mkfs_dry_runs_and_refusals_write_nothing() {
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["dry_run"], true);
     assert_eq!(report["cluster_size"], 128 << 10);
+    assert_eq!(report["notes"], serde_json::json!([]));
     assert!(!target.exists());
     for arguments in [
         &["--size", "64M", "-L", "a label too long"][..],
@@ -393,6 +394,9 @@ fn mkfs_dry_runs_and_refusals_write_nothing() {
         let output = mkfs(arguments, &target);
         assert_eq!(output.status.code(), Some(2), "{arguments:?}");
         assert!(!target.exists(), "{arguments:?}");
+        // Nothing but the error is there.
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], 2, "{arguments:?}");
     }
     let original = Snapshot::new(&fixture.image);
     let output = mkfs(&["-n"], &fixture.image);
@@ -431,4 +435,16 @@ fn mkfs_refuses_a_target_in_use_and_writes_nothing() {
     drop(lock);
     let output = mkfs(&[], &fixture.image);
     assert!(output.status.success(), "{output:?}");
+}
+
+/// A note is in the report, and the other stream has nothing.
+#[test]
+fn mkfs_puts_its_notes_in_the_report() {
+    let fixture = interface_support::Temp::new();
+    let target = fixture.directory.join("noted.img");
+    let output = mkfs(&["--size", "8M"], &target);
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(report["notes"].is_array(), "{report}");
 }
