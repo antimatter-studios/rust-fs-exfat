@@ -7,6 +7,7 @@
 
 use crate::interface;
 use crate::mkfs::{self, FormatError, FormatOptions, Layout, MAX_LABEL_UNITS};
+use crate::write_claim;
 use crate::Error;
 use fs_core::cli::clap::{value_parser, Arg, ArgAction, ArgMatches, Command};
 use fs_core::cli::{self, CliError, Json, Outcome};
@@ -297,7 +298,15 @@ pub(super) fn run(matches: &ArgMatches) -> Result<Outcome, CliError> {
         file.set_len(options.size_bytes.unwrap())
             .map_err(|error| io_failed(error, target))?;
     }
-    let device = FileDevice::open_rw(target).map_err(|error| failed(error.into()))?;
+    // Refused before anything is written while something else uses the target.
+    let end = options.size_bytes.unwrap_or(u64::MAX);
+    let device = write_claim::Device::open(target, 0, end).map_err(|error| match error {
+        write_claim::Error::Io(error) => failed(fs_core::Error::Io(error).into()),
+        error => CliError::failed(error.message(target)),
+    })?;
+    for note in device.notes() {
+        eprintln!("mkfs.exfat: {}: note: {note}", target.display());
+    }
     let layout = mkfs::format(&device, &options).map_err(refused)?;
     drop(device);
     // The report comes from the volume as the strict reader sees it.

@@ -408,3 +408,27 @@ fn mkfs_dry_runs_and_refusals_write_nothing() {
         .unwrap()
         .contains("mkfs.exfat"));
 }
+
+/// Who else counts as a user of a target is src/write_claim.rs's tests.
+#[test]
+fn mkfs_refuses_a_target_in_use_and_writes_nothing() {
+    let fixture = interface_support::Temp::new();
+    let before = image_support::Snapshot::new(&fixture.image);
+    let lock = std::fs::File::open(&fixture.image).unwrap();
+    lock.lock().unwrap();
+    let output = mkfs(&[], &fixture.image);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let error = String::from_utf8_lossy(&output.stderr);
+    let wanted = format!(
+        "{} is in use, so nothing was written: another process holds a lock on it; \
+         unmount, detach or close it, and run again",
+        fixture.image.display()
+    );
+    assert!(error.contains(&wanted), "{error}");
+    before.assert_unchanged(&fixture.image);
+    // A dry run only reads.
+    assert!(mkfs(&["-n"], &fixture.image).status.success());
+    drop(lock);
+    let output = mkfs(&[], &fixture.image);
+    assert!(output.status.success(), "{output:?}");
+}
