@@ -61,5 +61,7 @@ pub mod salvage;
 pub mod timestamp;
 pub mod volume;
 pub mod write;
+#[cfg(any(unix, windows))]
+mod write_claim;
 
 pub use error::{Error, Result};

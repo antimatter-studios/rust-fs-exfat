@@ -441,3 +441,27 @@ fn the_formatter_formats_a_file_by_path() {
         assert_eq!(fs_exfat_mkfs(ptr::null(), ptr::null()), -1);
     }
 }
+
+#[test]
+fn mkfs_refuses_a_path_in_use_with_ebusy_and_writes_nothing() {
+    const EBUSY: i32 = 16;
+    let fixture = interface_support::Temp::new();
+    let target = fixture.directory.join("in-use.img");
+    std::fs::File::create(&target)
+        .unwrap()
+        .set_len(4 << 20)
+        .unwrap();
+    let before = Snapshot::new(&target);
+    let path = CString::new(target.to_str().unwrap()).unwrap();
+    let lock = std::fs::File::open(&target).unwrap();
+    lock.lock().unwrap();
+    unsafe {
+        assert_eq!(fs_exfat_mkfs(path.as_ptr(), ptr::null()), -1);
+        assert_eq!(fs_exfat_last_errno(), EBUSY);
+        let said = CStr::from_ptr(fs_exfat_last_error()).to_str().unwrap();
+        assert!(said.contains("is in use, so nothing was written"), "{said}");
+        before.assert_unchanged(&target);
+        drop(lock);
+        assert_eq!(fs_exfat_mkfs(path.as_ptr(), ptr::null()), 0);
+    }
+}

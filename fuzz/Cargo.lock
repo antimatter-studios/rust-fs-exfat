@@ -178,6 +178,7 @@ dependencies = [
 name = "rust-fs-exfat"
 version = "0.4.0"
 dependencies = [
+ "libc",
  "rust-fs-core",
  "serde",
  "sha2",

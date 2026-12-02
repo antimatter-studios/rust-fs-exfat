@@ -37,6 +37,11 @@
 //! when it marks a volume dirty. Both fields are outside the boot checksum
 //! (Section 3.4), which is recomputed after each change and rewritten only if
 //! it differs.
+//!
+//! VolumeDirty is also all that tells one writer of another: a volume this crate
+//! has mounted to write is marked from the mount on, and refused. A path is not
+//! asked whether it is mounted, and whether another system marks a volume it has
+//! mounted and not changed is not known here.
 
 #[path = "write_alloc.rs"]
 mod alloc;
