@@ -11,27 +11,42 @@ def checksum(data, bits=32, excluded=()):
     return total
 
 
+def read_upcase(reference, sector):
+    with reference.open("rb") as donor:
+        boot = donor.read(512)
+        donor_cluster = sector << boot[109]
+        donor_heap = struct.unpack_from('<I', boot, 88)[0] * sector
+        donor_root = struct.unpack_from('<I', boot, 96)[0]
+        donor.seek(donor_heap + (donor_root - 2) * donor_cluster)
+        for _ in range(donor_cluster // 32):
+            entry = donor.read(32)
+            if len(entry) != 32:
+                raise ValueError("truncated donor root directory")
+            if entry[0] == 0x82:
+                upcase_start, upcase_length = struct.unpack_from('<IQ', entry, 20)
+                break
+        else:
+            raise ValueError("donor has no upcase entry")
+        assert upcase_length == 5836
+        donor_fat = struct.unpack_from('<I', boot, 80)[0] * sector
+        upcase = bytearray()
+        seen = set()
+        while len(upcase) < upcase_length:
+            assert 2 <= upcase_start < 0xfffffff8 and upcase_start not in seen
+            seen.add(upcase_start)
+            donor.seek(donor_heap + (upcase_start - 2) * donor_cluster)
+            chunk = min(donor_cluster, upcase_length - len(upcase))
+            data = donor.read(chunk)
+            assert len(data) == chunk
+            upcase.extend(data)
+            donor.seek(donor_fat + upcase_start * 4)
+            upcase_start, = struct.unpack('<I', donor.read(4))
+        assert upcase_start >= 0xfffffff8 and checksum(upcase) == 0xe619d30d
+        return upcase
+
+
 def build(destination, reference, sector):
-    donor = reference.read_bytes()
-    donor_cluster = sector << donor[109]
-    donor_heap = struct.unpack_from('<I', donor, 88)[0] * sector
-    donor_root = struct.unpack_from('<I', donor, 96)[0]
-    root_start = donor_heap + (donor_root - 2) * donor_cluster
-    entries = donor[root_start:root_start + donor_cluster]
-    upcase_entry = next(entries[index:index + 32] for index in range(0, len(entries), 32)
-                        if entries[index] == 0x82)
-    upcase_start, upcase_length = struct.unpack_from('<IQ', upcase_entry, 20)
-    donor_fat = struct.unpack_from('<I', donor, 80)[0] * sector
-    upcase = bytearray()
-    seen = set()
-    while upcase_start < 0xfffffff8:
-        assert upcase_start >= 2 and upcase_start not in seen
-        seen.add(upcase_start)
-        position = donor_heap + (upcase_start - 2) * donor_cluster
-        upcase.extend(donor[position:position + donor_cluster])
-        upcase_start = struct.unpack_from('<I', donor, donor_fat + upcase_start * 4)[0]
-    upcase = upcase[:upcase_length]
-    assert len(upcase) == 5836 and checksum(upcase) == 0xe619d30d
+    upcase = read_upcase(reference, sector)
     mappings = []
     words = iter(struct.unpack('<' + 'H' * (len(upcase) // 2), upcase))
     for value in words:
