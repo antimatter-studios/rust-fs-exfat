@@ -13,7 +13,6 @@ use fs_core::cli::clap::{value_parser, Arg, ArgAction, ArgMatches, Command};
 use fs_core::cli::{self, CliError, Json, Outcome};
 use fs_core::{BlockRead, FileDevice};
 use std::ffi::OsString;
-use std::fs::OpenOptions;
 use std::path::Path;
 
 pub(super) fn command() -> Command {
@@ -287,21 +286,18 @@ pub(super) fn run(matches: &ArgMatches) -> Result<Outcome, CliError> {
             .map(|units| String::from_utf16_lossy(units));
         return Ok(Outcome::report(report(&layout, label, layout.guid, true)));
     }
-    if !exists {
-        // Checked before anything exists, so a refused layout leaves no file.
-        mkfs::plan(options.size_bytes.unwrap(), &options).map_err(refused)?;
-        let file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(target)
-            .map_err(|error| io_failed(error, target))?;
-        file.set_len(options.size_bytes.unwrap())
-            .map_err(|error| io_failed(error, target))?;
-    }
-    // Refused before anything is written while something else uses the target.
     let end = options.size_bytes.unwrap_or(u64::MAX);
-    let device = write_claim::Device::open(target, 0, end).map_err(|error| match error {
-        write_claim::Error::Io(error) => failed(fs_core::Error::Io(error).into()),
+    let claimed = if exists {
+        // Refused before anything is written while something else uses it.
+        write_claim::Device::open(target, 0, end)
+    } else {
+        // Checked before anything exists, so a refused layout leaves no file.
+        mkfs::plan(end, &options).map_err(refused)?;
+        write_claim::Device::create(target, 0, end)
+    };
+    let device = claimed.map_err(|error| match error {
+        write_claim::Error::Io(error) if exists => failed(fs_core::Error::Io(error).into()),
+        write_claim::Error::Io(error) => io_failed(error, target),
         error => CliError::failed(error.message(target)),
     })?;
     for note in device.notes() {
