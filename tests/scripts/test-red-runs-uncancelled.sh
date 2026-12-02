@@ -104,7 +104,7 @@ def context(workflow, event_name, title=None, number=7, head="a" * 40, run_id=1,
     return ctx
 
 groups = {}
-for name in ("ci.yml", "image-safety.yml"):
+for name in ("ci.yml",):
     workflow = yaml.safe_load(open(os.path.join(root, name))) or {}
     conc = workflow.get("concurrency")
     if not isinstance(conc, dict) or "group" not in conc or "cancel-in-progress" not in conc:

@@ -1169,8 +1169,34 @@ jobs:
           path: rust-fs-exfat/tmp/logs/*.log
           if-no-files-found: error
 
+  image-safety-gate:
+    needs: changes
+    defaults:
+      run:
+        working-directory: .
+    runs-on: antimatter-vps-gate
+    timeout-minutes: 1
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        run: runner-gate pick linux-x64
+
+  image-safety:
+    defaults:
+      run:
+        working-directory: .
+    needs: [changes, image-safety-gate]
+    runs-on: ${{ needs.image-safety-gate.outputs.runner }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - run: bash scripts/test-image-safety.sh
+
   ci-ok-gate:
-    needs: [changes-gate, changes, unit-gate, unit, fixtures-gate, fixtures, images-gate, images, test-gate, test, suite-in-vm-gate, suite-in-vm, test-arm64-gate, test-arm64, oracle-macos-gate, oracle-macos, package-gate, package, semver-gate, semver, msrv-gate, msrv, wasm-gate, wasm, cli-gate, cli, provenance-gate, provenance, scripts-gate, scripts]
+    needs: [changes-gate, changes, unit-gate, unit, fixtures-gate, fixtures, images-gate, images, test-gate, test, suite-in-vm-gate, suite-in-vm, test-arm64-gate, test-arm64, oracle-macos-gate, oracle-macos, package-gate, package, semver-gate, semver, msrv-gate, msrv, wasm-gate, wasm, cli-gate, cli, provenance-gate, provenance, scripts-gate, scripts, image-safety-gate, image-safety]
     if: ${{ !(cancelled() && github.event_name == 'pull_request' && !startsWith(github.event.pull_request.title, 'red:')) }}
     runs-on: antimatter-vps-gate
     defaults:
@@ -1200,7 +1226,7 @@ jobs:
     if: ${{ !(cancelled() && github.event_name == 'pull_request' && !startsWith(github.event.pull_request.title, 'red:')) }}
     # Every job above. scripts/ci-ok.sh judges the same list, and
     # tests/scripts/test-ci-profile.sh holds the two equal.
-    needs: [changes-gate, changes, unit-gate, unit, fixtures-gate, fixtures, images-gate, images, test-gate, test, suite-in-vm-gate, suite-in-vm, test-arm64-gate, test-arm64, oracle-macos-gate, oracle-macos, package-gate, package, semver-gate, semver, msrv-gate, msrv, wasm-gate, wasm, cli-gate, cli, provenance-gate, provenance, scripts-gate, scripts, ci-ok-gate]
+    needs: [changes-gate, changes, unit-gate, unit, fixtures-gate, fixtures, images-gate, images, test-gate, test, suite-in-vm-gate, suite-in-vm, test-arm64-gate, test-arm64, oracle-macos-gate, oracle-macos, package-gate, package, semver-gate, semver, msrv-gate, msrv, wasm-gate, wasm, cli-gate, cli, provenance-gate, provenance, scripts-gate, scripts, image-safety-gate, image-safety, ci-ok-gate]
     runs-on: ${{ needs.ci-ok-gate.outputs.runner || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:

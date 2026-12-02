@@ -41,7 +41,7 @@ python3 -c 'import yaml' 2>/dev/null ||
     fail "the python3 yaml module is required (pip install PyYAML)"
 
 python3 - "$REPO" <<'PY' || exit 1
-import os, re, sys, yaml
+import copy, os, re, sys, yaml
 
 root = sys.argv[1]
 problems = []
@@ -138,7 +138,7 @@ classes = {
     "changes": "linux-x64", "unit": "linux-x64", "fixtures": "linux-x64-kvm",
     "images": "linux-x64", "test": "linux-x64-kvm", "suite-in-vm": "linux-x64-kvm",
     "test-arm64": "linux-arm64", "oracle-macos": "macos-arm64", "package": "linux-x64",
-    "semver": "linux-x64", "msrv": "linux-x64", "wasm": "linux-x64", "cli": "linux-x64",
+    "semver": "linux-x64", "msrv": "linux-x64", "wasm": "linux-x64", "cli": "linux-x64", "image-safety": "linux-x64",
     "provenance": "linux-x64", "scripts": "linux-x64", "ci-ok": "linux-x64",
 }
 # Jobs whose runner is a light Linux one that stays apart from the VM jobs.
@@ -205,11 +205,34 @@ for wf_name, doc in workflows.items():
         for s in steps(job):
             if "runner-gate.antimatter-studios.com" in str(s.get("run", "")):
                 problems.append(f"{wf_name} {jname} still picks a runner by hand")
-for name, job in (load(".github/workflows/image-safety.yml").get("jobs") or {}).items():
-    if name.endswith("-gate"):
-        continue
-    if job.get("runs-on") != "${{ needs." + name + "-gate.outputs.runner }}":
-        problems.append(f"image-safety {name} must take its runner from {name}-gate")
+def image_safety_problem(job):
+    if "if" in job:
+        return "image-safety must run on every CI plan"
+    if "continue-on-error" in job:
+        return "image-safety job must not set continue-on-error"
+    for step in steps(job):
+        if "continue-on-error" in step:
+            return "image-safety step must not set continue-on-error"
+        if "if" in step:
+            return "image-safety step condition can skip a required check"
+    if not any(step.get("run") == "bash scripts/test-image-safety.sh" for step in steps(job)):
+        return "ci.yml must run the image-safety test in its required image-safety job"
+    return None
+
+image_safety = jobs.get("image-safety", {})
+if problem := image_safety_problem(image_safety):
+    problems.append(problem)
+else:
+    for scope, key, value in (("job", "continue-on-error", True),
+                              ("test step", "continue-on-error", True),
+                              ("test step", "if", False)):
+        changed = copy.deepcopy(image_safety)
+        target = changed if scope == "job" else next(
+            step for step in steps(changed) if step.get("run") == "bash scripts/test-image-safety.sh"
+        )
+        target[key] = value
+        if image_safety_problem(changed) is None:
+            problems.append(f"image-safety contract accepts {key} on the {scope}")
 
 # 3. Every job runs chore tasks: the ones its header line names.
 required = {
