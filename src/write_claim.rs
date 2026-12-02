@@ -426,7 +426,7 @@ mod unix {
             )?,
         }
         if linux {
-            match user(host, id, span, &mut notes) {
+            match user(host, id, span) {
                 Ok(None) => {}
                 Ok(Some(user)) => return Err(Error::InUse(user)),
                 Err(why) => unknown(&mut notes, id, locked, why)?,
@@ -457,7 +457,7 @@ mod unix {
             exclusive = Some(held);
             // Again, now that nothing new can be mounted: a mount made between
             // the two would otherwise show only as "in use".
-            match user(host, id, span, &mut Vec::new()) {
+            match user(host, id, span) {
                 Ok(None) => {}
                 Ok(Some(user)) => return Err(Error::InUse(user)),
                 Err(why) => return Err(Error::UseUnknown(why)),
@@ -488,12 +488,7 @@ mod unix {
     /// Every device is followed down to what its bytes are really in -- a
     /// partition to its disk, a loop device to its file, a mapped device to
     /// what it is made of -- and ranges are compared there.
-    fn user(
-        host: &Host,
-        id: Identity,
-        span: Span,
-        notes: &mut Vec<String>,
-    ) -> Found<Option<String>> {
+    fn user(host: &Host, id: Identity, span: Span) -> Found<Option<String>> {
         let place = |object, span| Place {
             object,
             span,
@@ -547,7 +542,8 @@ mod unix {
                 None if id.kind == Kind::Device => {
                     return Err(format!("cannot tell what {} is attached to", l.name))
                 }
-                None => notes.push(format!("cannot tell what {} is attached to", l.name)),
+                // An image has its lock, and nothing says this is about it.
+                None => {}
             }
         }
         Ok(None)
