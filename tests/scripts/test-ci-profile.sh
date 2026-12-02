@@ -196,7 +196,7 @@ for name in gated:
         if "sudo apt-get update" not in run or not packages <= set(run.split()):
             problems.append(f"{name} must refresh apt and install {sorted(packages)}")
     if name not in ("provenance", "scripts") and not any(
-        "dtolnay/rust-toolchain@" in s.get("uses", "")
+        s.get("uses", "") == "./rust-fs-exfat/.github/actions/rust"
         and str(s.get("with", {}).get("toolchain")) == "1.95.0" for s in st
     ):
         problems.append(f"{name} must bootstrap the pinned Rust toolchain explicitly")

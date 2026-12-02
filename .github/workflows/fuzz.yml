@@ -80,7 +80,7 @@ jobs:
           path: rust-fs-core
       - name: C toolchain for the gated runner
         if: runner.environment == 'self-hosted'
-        run: sudo apt-get update && sudo apt-get install -y build-essential
+        run: command -v c++ >/dev/null || { sudo apt-get update && sudo apt-get install -y build-essential; }
       - name: Install chore
         run: scripts/ci-install-chore.sh
 
