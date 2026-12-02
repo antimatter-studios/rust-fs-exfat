@@ -212,8 +212,8 @@ fn the_kernel_reads_every_kind_of_write_by_this_crate() {
 }
 
 /// #186, the kernel to this crate: the kernel makes each kind on a
-/// read-write mount (`tests/write_support/kernel_kinds.rs`); after each one
-/// the strict reader must see the kernel's whole listing and every created
+/// read-write mount (`tests/write_support/kernel_kinds.rs`); after each one the
+/// kernel must have stored what it showed, and the strict reader must see the kernel's whole listing and every created
 /// time, the kernel's sentinel unchanged, and what the kind was meant to do.
 #[test]
 fn the_strict_reader_sees_every_kind_of_write_by_the_kernel() {
@@ -224,6 +224,8 @@ fn the_strict_reader_sees_every_kind_of_write_by_the_kernel() {
         for checkpoint in kernel_kinds::kernel_writes(&image, sector, cluster) {
             let kind = checkpoint.kind;
             let source = format!("the kernel's {kind} s{sector}/c{cluster}");
+            let lost = kernel_kinds::unstored(&checkpoint);
+            assert!(lost.is_empty(), "{source}:\n  {}", lost.join("\n  "));
             let volume = open_path(&checkpoint.image, 0)
                 .unwrap_or_else(|error| panic!("{source}: the strict reader refuses it: {error}"));
             let listing = strict_listing(&volume);

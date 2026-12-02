@@ -3,9 +3,10 @@
 //! #186, the kernel direction: the Linux kernel makes the equivalent of each
 //! kind of write in `kinds.rs` on a read-write loop mount in the harness
 //! guest, and after each one the volume is unmounted and saved as a
-//! checkpoint named for the kind, with the kernel's own listing and birth
-//! times taken just before. This crate's strict reader must then see what
-//! the kernel listed, and what the kind was meant to leave.
+//! checkpoint named for the kind. The kernel lists it twice: before that
+//! unmount, and after it on a new mount, with its birth times. This crate's
+//! strict reader must see the second listing, which is what is stored, and what
+//! the kind was meant to leave. The two listings must agree, see [`unstored`].
 //!
 //! The kernel has no interface for two kinds. Allocation without an entry is
 //! not a file operation at all. The volume label has no kernel interface on
@@ -49,13 +50,39 @@ pub fn content(seed: u64, length: u64) -> Vec<u8> {
         .collect()
 }
 
-/// One kernel-made checkpoint: the image, and the kernel's listing and
-/// birth times of it while still mounted.
+/// One kernel-made checkpoint: the image, the kernel's listing of it before it
+/// was unmounted, and its listing and birth times on a new mount.
 pub struct Checkpoint {
     pub kind: &'static str,
     pub image: PathBuf,
+    pub before_unmount: Listing,
+    /// The guest's clock, in ms, before the step's mount and after that listing.
+    pub step: (i64, i64),
     pub listing: Listing,
     pub birth: BTreeMap<String, i64>,
+}
+
+/// What the kernel showed before the unmount and did not store. A time may
+/// differ only if both were made by this step, between its two clock readings:
+/// the kernel can stamp one change twice. Anything else is a difference.
+pub fn unstored(checkpoint: &Checkpoint) -> Vec<String> {
+    let mut shown = checkpoint.before_unmount.clone();
+    let here = |ms: i64| checkpoint.step.0 <= ms && ms <= checkpoint.step.1;
+    for (path, row) in &mut shown {
+        let Some(stored) = checkpoint.listing.get(path) else {
+            continue;
+        };
+        if here(row.modified_ms) && here(stored.modified_ms) {
+            row.modified_ms = stored.modified_ms;
+        }
+    }
+    crate::fixture_support::differences(
+        "the kernel before unmount",
+        &shown,
+        "the kernel on a new mount",
+        &checkpoint.listing,
+        true,
+    )
 }
 
 /// Make every kind with the kernel on `image`, in one guest call, and return
@@ -90,11 +117,20 @@ m="$scratch/mnt"
 k="$m/Kinds"
 mkdir "$m"
 up() {{
+    step="$(date +%s%3N)"
+    again
+}}
+again() {{
     mount -t exfat -o noatime,fmask=0,dmask=0,iocharset=utf8 "$loop" "$m"
 }}
-# The kernel's listing and birth times of the mounted volume, then the
-# unmounted image saved as the checkpoint named for the kind.
+# The kernel's listing of the mounted volume; its listing and birth times of it
+# on a new mount; then the unmounted image saved as the checkpoint named for the kind.
 checkpoint() {{
+    sync -f "$m"
+    python3 {tool} listing "$m" "$scratch/before.tsv" >/dev/null
+    until_ms="$(date +%s%3N)"
+    umount "$m"
+    again
     python3 {tool} listing "$m" "$scratch/listing.tsv" >/dev/null
     python3 {birth} "$m" > "$scratch/birth.json"
     umount "$m"
@@ -102,6 +138,9 @@ checkpoint() {{
     cp --sparse=always "$image" "$2"
     echo "=== $1"
     cat "$scratch/listing.tsv"
+    echo '=== before'
+    echo "$step $until_ms"
+    cat "$scratch/before.tsv"
     echo '=== birth'
     cat "$scratch/birth.json"
     echo
@@ -213,16 +252,23 @@ checkpoint label-clear {label_clear}
         .split("=== ")
         .skip(1)
         .collect::<Vec<_>>()
-        .chunks(2)
+        .chunks(3)
         .enumerate()
     {
         let kind = KERNEL_KINDS[index].0;
         let (named, listing) = section[0].split_once('\n').unwrap();
         assert_eq!(named, kind, "the guest's checkpoints come in order");
-        let birth = section[1].strip_prefix("birth\n").expect("birth section");
+        let (step, before) = section[1]
+            .strip_prefix("before\n")
+            .and_then(|text| text.split_once('\n'))
+            .expect("before section");
+        let (from, until) = step.split_once(' ').expect("the step's two clock readings");
+        let birth = section[2].strip_prefix("birth\n").expect("birth section");
         checkpoints.push(Checkpoint {
             kind,
             image: destinations[index].clone(),
+            before_unmount: parse_listing(before, &format!("the kernel's listing in {kind}")),
+            step: (from.parse().unwrap(), until.parse().unwrap()),
             listing: parse_listing(listing, &format!("the kernel's listing after {kind}")),
             birth: serde_json::from_str(birth.trim()).expect("the kernel's birth times as JSON"),
         });
