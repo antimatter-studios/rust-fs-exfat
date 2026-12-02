@@ -258,10 +258,9 @@ jobs:
       - name: Install chore
         # Pinned (CHORE_VERSION) and checked against the release's checksums.
         run: scripts/ci-install-chore.sh
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
+      - uses: ./rust-fs-exfat/.github/actions/rust
         with:
           toolchain: 1.95.0
-          components: clippy, rustfmt
       - name: Host tools for lint
         # PyYAML for rust-fs-core's ci-gate.sh, ripgrep for check-read-only.sh
         # and check-provenance.sh. `chore tools` (#120) takes this over.
@@ -410,7 +409,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends perl build-essential
       - name: Install chore
         run: scripts/ci-install-chore.sh
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
+      - uses: ./rust-fs-exfat/.github/actions/rust
         with:
           toolchain: 1.95.0
       - name: Cache cargo
@@ -479,7 +478,7 @@ jobs:
         run: command -v c++ >/dev/null || { sudo apt-get update && sudo apt-get install -y build-essential; }
       - name: Install chore
         run: scripts/ci-install-chore.sh
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
+      - uses: ./rust-fs-exfat/.github/actions/rust
         with:
           toolchain: 1.95.0
       - name: Cache cargo
@@ -651,10 +650,9 @@ jobs:
           path: rust-fs-core
       - name: Install chore
         run: scripts/ci-install-chore.sh
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
+      - uses: ./rust-fs-exfat/.github/actions/rust
         with:
           toolchain: 1.95.0
-          components: clippy, rustfmt
       - name: Host tools for lint
         run: |
           set -euo pipefail
@@ -732,7 +730,7 @@ jobs:
           path: rust-fs-core
       - name: Install chore
         run: scripts/ci-install-chore.sh
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
+      - uses: ./rust-fs-exfat/.github/actions/rust
         with:
           toolchain: 1.95.0
       - name: Cache cargo
@@ -805,7 +803,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends perl build-essential
       - name: Install chore
         run: scripts/ci-install-chore.sh
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
+      - uses: ./rust-fs-exfat/.github/actions/rust
         with:
           toolchain: 1.95.0
       - name: Cache cargo
@@ -871,7 +869,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends perl build-essential
       - name: Install chore
         run: scripts/ci-install-chore.sh
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
+      - uses: ./rust-fs-exfat/.github/actions/rust
         with:
           toolchain: 1.95.0
       - name: Install cargo-semver-checks
@@ -926,7 +924,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends perl build-essential
       - name: Install chore
         run: scripts/ci-install-chore.sh
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
+      - uses: ./rust-fs-exfat/.github/actions/rust
         with:
           toolchain: 1.95.0
       - name: Cache cargo
@@ -981,9 +979,10 @@ jobs:
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
+      - uses: ./rust-fs-exfat/.github/actions/rust
         with:
           toolchain: 1.95.0
+          targets: wasm32-unknown-unknown
       - name: Cache cargo
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -1046,7 +1045,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends perl build-essential
       - name: Install chore
         run: scripts/ci-install-chore.sh
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
+      - uses: ./rust-fs-exfat/.github/actions/rust
         with:
           toolchain: 1.95.0
       - name: Cache cargo
