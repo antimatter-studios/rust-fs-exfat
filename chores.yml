@@ -91,7 +91,9 @@ vars:
   # cancelled ordinary-PR condition and expects agent-core v10, so it is
   # the floor `chore siblings` holds a local sibling to. Cargo.toml's crate dependency
   # is pinned separately.
-  FS_CORE_REF: v0.4.6
+  # The commit, until a release holds it, is rust-fs-core #543's: a passing
+  # tier that prints more than its budget warns instead of failing.
+  FS_CORE_REF: aca8c953082d502b02112744965eeeaabd9b8d3d
   LINUX_HARNESS_URL: https://github.com/antimatter-studios/fs-linux-test-harness.git
   # Every consumer uses the shared guest; no host-directory opt-in is needed.
   # v0.7.1 disables guest auto-updates on every boot, defaults builds to one
