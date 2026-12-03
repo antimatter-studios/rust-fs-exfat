@@ -46,8 +46,8 @@ MNT="$WORK/mnt"
 mkdir -p "$MNT" "$OUTPUT_DIR"
 LOOP=""
 cleanup() {
-    mountpoint -q "$MNT" && umount "$MNT" || true
-    [ -z "$LOOP" ] || losetup -d "$LOOP" 2>/dev/null || true
+    if mountpoint -q "$MNT"; then umount "$MNT" || return 1; fi
+    [ -z "$LOOP" ] || losetup -d "$LOOP" || return 1
     rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -91,7 +91,6 @@ mount_ro() { mount -t exfat -o loop,ro,fmask=0,dmask=0,iocharset=utf8 "$WORK/$1"
 # read-only mount, check it with fsck.exfat, and copy everything out.
 finish() {
     local img="$1" recipe="$2"
-    sync
     umount "$MNT"
     echo "recipe: $recipe" >> "$WORK/$img.manifest"
     mount_ro "$img"
@@ -106,7 +105,7 @@ finish() {
 
 publish() {
     local img="$1" extra
-    cp --sparse=always "$WORK/$img" "$OUTPUT_DIR/$img.partial"
+    cp --reflink=auto --sparse=always "$WORK/$img" "$OUTPUT_DIR/$img.partial"
     for extra in manifest listing.tsv damage.tsv deleted.tsv; do
         [ ! -e "$WORK/$img.$extra" ] || cp "$WORK/$img.$extra" "$OUTPUT_DIR/$img.$extra"
     done
@@ -207,7 +206,7 @@ build_fragmented_s512_c4k() {
         for dir in a b c; do
             printf '%s\n' "$round" > "$MNT/$dir/entry-$round-with-a-name-long-enough-for-three-name-entries-$dir.txt"
         done
-        sync
+        sync -f "$MNT"
     done
     finish "$img" fragmented
 }
@@ -234,7 +233,9 @@ build_deleted_s512_c4k() {
         $TOOL data "deleted-$i" $((i * 5000)) "$MNT/gone/deleted-$i.bin"
         $TOOL data "kept-$i" $((i * 5000)) "$MNT/kept/kept-$i.bin"
     done
-    sync
+    # Salvage checks the deleted payload from the image. Write it back
+    # before unlink can discard dirty pages that the listing read in memory.
+    sync -f "$MNT"
     $TOOL listing "$MNT/gone" "$WORK/$img.deleted.tsv" gone/
     rm "$MNT"/gone/deleted-*.bin
     finish "$img" deleted
@@ -249,7 +250,7 @@ build_full_s512_c4k() {
     $TOOL data full-chunk 1048576 "$WORK/chunk"
     for i in $(seq 1 20); do
         if ! cp "$WORK/chunk" "$MNT/fill-$i.bin" 2>/dev/null; then
-            sync
+            sync -f "$MNT"
             break
         fi
     done
@@ -267,7 +268,7 @@ build_full_s512_c4k() {
 damaged() {
     local origin="$1" img="$2" kind="$3" offset=""
     [ -e "$WORK/$origin" ] || "build_$(echo "${origin%.img}" | sed 's/^exfat-//; s/-/_/g')"
-    cp --sparse=always "$WORK/$origin" "$WORK/$img"
+    cp --reflink=auto --sparse=always "$WORK/$origin" "$WORK/$img"
     sed "s/^image: .*/image: $img/" "$WORK/$origin.manifest" > "$WORK/$img.manifest"
     printf 'origin: %s\ndamage: %s\n' "$origin" "$kind" >> "$WORK/$img.manifest"
     if [ "$kind" = data ]; then

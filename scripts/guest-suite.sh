@@ -56,14 +56,54 @@ done
 
 echo "== in-guest suite: $(uname -srm), $(cargo --version), ${#targets[@]} targets"
 started=$(date +%s)
-# SCRATCH ON TMPFS. The tests make their images under tmp/, and one of them
-# (tests/check/scale.rs) a sparse 2 TiB format-maximum volume. The guest's
-# root ext4 has no huge_file feature, which caps a file at 2 TiB, so it
-# refuses that with EFBIG ("File too large"); tmpfs has no such cap and
-# stores only the pages written. Mounted in this run's own namespace.
-mkdir -p tmp
-mountpoint -q /repo/tmp || mount -t tmpfs -o mode=1777 rust-fs-exfat-tmp /repo/tmp
-export TMPDIR=/repo/tmp
+# The scale test uses a sparse image just over 2 TiB. Some guest root
+# filesystems reject that size, even though only a few blocks are allocated.
+# Use the guest's own disk, with a private large-file filesystem if needed.
+scratch_mount=/repo/tmp
+mounted=0
+cleanup() {
+    status=$?
+    trap - EXIT
+    if [ "$mounted" = 1 ]; then
+        umount "$scratch_mount" || exit 1
+    fi
+    if [ "$status" -eq 0 ]; then
+        rm -rf -- "$scratch"
+    else
+        echo "guest-suite.sh: kept the failed run in $scratch" >&2
+    fi
+    exit "$status"
+}
+if [ "$(realpath -e /repo)" != /repo ] || [ -L "$scratch_mount" ] ||
+    mountpoint -q "$scratch_mount"; then
+    echo "guest-suite.sh: /repo/tmp must be a private, unmounted directory" >&2
+    exit 1
+fi
+scratch="$(mktemp -d /var/tmp/exfat-suite.XXXXXX)"
+trap cleanup EXIT
+mkdir -p "$scratch_mount" "$scratch/files"
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+probe="$scratch/files/probe.img"
+large_file_size=$(( 3 * 1024 * 1024 * 1024 * 1024 ))
+if truncate -s "$large_file_size" "$probe" 2>/dev/null; then
+    rm -- "$probe"
+    mount --bind "$scratch/files" "$scratch_mount"
+else
+    rm -f -- "$probe"
+    backing="$scratch/scratch.img"
+    truncate -s 2G "$backing"
+    # This filesystem contains only disposable test files. Leave its empty
+    # inode tables sparse, and let umount detach its private loop device.
+    mkfs.ext4 -q -F -b 4096 -m 0 -N 16384 -O huge_file,^has_journal \
+        -E nodiscard,lazy_itable_init=1 "$backing"
+    mount -t ext4 -o loop,nodev,nosuid "$backing" "$scratch_mount"
+fi
+mounted=1
+mkdir "$scratch_mount/.write-seeds"
+export EXFAT_GUEST_SCRATCH="$scratch_mount"
+export TMPDIR="$scratch_mount"
 cargo test --locked --profile test-opt --no-fail-fast --features cli,test-support "${targets[@]}" "$@"
 cargo test --locked --profile test-opt --all-features --doc
 echo "== in-guest suite: $(( $(date +%s) - started ))s"

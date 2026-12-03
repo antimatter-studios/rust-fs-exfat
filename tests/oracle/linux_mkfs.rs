@@ -177,7 +177,7 @@ pub fn kernel_writes_formatted_volumes() {
                  losetup -d \"$loop\"\n\
                  loop=''\n\
                  fsck.exfat -n \"$image\"\n\
-                 cp --sparse=always \"$image\" {destination}\n",
+                 cp --reflink=auto --sparse=always \"$image\" {destination}\n",
                 stage = stage_image(&image.path),
                 destination = quote(&guest_path(&image.path)),
             );

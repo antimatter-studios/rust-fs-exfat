@@ -25,7 +25,10 @@ impl Scratch {
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
         std::fs::create_dir_all(&directory).unwrap();
-        std::fs::write(directory.join("volume.img"), format(&Layout::default()).0).unwrap();
+        image_support::sparse_copy_bytes(
+            &format(&Layout::default()).0,
+            &directory.join("volume.img"),
+        );
         Self(directory)
     }
 

@@ -44,7 +44,7 @@ mod kinds;
 fn every_kind_of_write_leaves_a_clean_checkpoint() {
     let (directory, sector) = paths();
     let image = directory.join(format!("kinds-{sector}.dmg"));
-    std::fs::copy(directory.join(format!("populated-{sector}.dmg")), &image).unwrap();
+    image_support::sparse_copy(&directory.join(format!("populated-{sector}.dmg")), &image);
     let mut listed = String::new();
     kinds::run(&image, |_, kind| {
         let checkpoint = directory.join(format!("checkpoint-{sector}-{kind}.dmg"));
@@ -61,7 +61,7 @@ fn the_writer_changes_a_volume_macos_populated() {
     let (directory, sector) = paths();
     let source = directory.join(format!("populated-{sector}.dmg"));
     let target = directory.join(format!("written-{sector}.dmg"));
-    std::fs::copy(&source, &target).unwrap();
+    image_support::sparse_copy(&source, &target);
     allocations_leave_the_tree_alone(&target);
     files_and_directories(&target);
     truncations_and_removals(&target);

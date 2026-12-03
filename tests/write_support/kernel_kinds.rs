@@ -110,7 +110,7 @@ cleanup() {{
 }}
 trap cleanup EXIT
 image="$scratch/image"
-cp --sparse=always {source} "$image"
+cp --reflink=auto --sparse=always {source} "$image"
 loop="$(losetup -f --show -b {sector} "$image")"
 modprobe exfat
 m="$scratch/mnt"
@@ -135,7 +135,7 @@ checkpoint() {{
     python3 {birth} "$m" > "$scratch/birth.json"
     umount "$m"
     blockdev --flushbufs "$loop"
-    cp --sparse=always "$image" "$2"
+    cp --reflink=auto --sparse=always "$image" "$2"
     echo "=== $1"
     cat "$scratch/listing.tsv"
     echo '=== before'

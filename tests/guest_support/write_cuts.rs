@@ -35,10 +35,10 @@ pub struct Verdict {
 }
 
 const SCRIPT: &str = r#"
-import struct, subprocess, sys
+import os, struct, subprocess, sys
 base, deltas, out, scratch = sys.argv[1:5]
 work, copy = scratch + '/work.img', scratch + '/repair.img'
-subprocess.run(['cp', '--sparse=always', base, work], check=True)
+subprocess.run(['cp', '--reflink=auto', '--sparse=always', base, work], check=True)
 
 def fsck(mode, image):
     done = subprocess.run(['fsck.exfat', mode, image], stdin=subprocess.DEVNULL,
@@ -79,10 +79,11 @@ with open(work, 'r+b') as image:
             verdicts.write('%d %d\n' % (cut, check))
             continue
         refused += 1
-        subprocess.run(['cp', '--sparse=always', work, copy], check=True)
+        subprocess.run(['cp', '--reflink=auto', '--sparse=always', work, copy], check=True)
         repair, repaired = fsck('-y', copy)
         after, recheck = fsck('-n', copy)
         fixes = changed(sector)
+        os.unlink(copy)
         repairs.write(struct.pack('<QI', cut, len(fixes)))
         for offset, data in fixes:
             repairs.write(struct.pack('<Q', offset) + data)
@@ -121,7 +122,8 @@ pub fn judge(
             output.write_all(bytes).unwrap();
         }
     }
-    output.into_inner().unwrap().sync_all().unwrap();
+    output.flush().unwrap();
+    drop(output);
 
     let script = format!(
         r#"for tool in fsck.exfat python3 cp mktemp; do

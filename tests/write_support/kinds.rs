@@ -488,23 +488,5 @@ fn label_clear(volume: &mut Writer) {
 /// Save the unmounted image as a checkpoint at `destination`, keeping only
 /// the blocks that hold data so that a checkpoint per kind stays cheap.
 pub fn save_checkpoint(image: &Path, destination: &Path) {
-    use std::io::{Read, Seek, SeekFrom, Write};
-    const BLOCK: usize = 64 * 1024;
-    let mut source = std::fs::File::open(image).unwrap();
-    let mut output = std::fs::File::create_new(destination)
-        .unwrap_or_else(|error| panic!("{}: {error}", destination.display()));
-    let length = source.metadata().unwrap().len();
-    let mut buffer = vec![0; BLOCK];
-    let mut offset = 0;
-    while offset < length {
-        let count = (length - offset).min(BLOCK as u64) as usize;
-        source.read_exact(&mut buffer[..count]).unwrap();
-        if buffer[..count].iter().any(|byte| *byte != 0) {
-            output.seek(SeekFrom::Start(offset)).unwrap();
-            output.write_all(&buffer[..count]).unwrap();
-        }
-        offset += count as u64;
-    }
-    output.set_len(length).unwrap();
-    output.sync_all().unwrap();
+    image_support::sparse_copy(image, destination);
 }
