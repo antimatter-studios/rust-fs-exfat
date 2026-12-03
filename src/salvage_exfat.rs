@@ -1338,8 +1338,15 @@ fn read_runs(
     let mut bytes = Vec::new();
     for extent in geometry.extents(runs, u64::MAX) {
         let start = bytes.len();
-        bytes.resize(start + extent.length as usize, 0);
-        if let Err(error) = read_source(source, extent.offset, &mut bytes[start..]) {
+        // A damaged cluster size or cluster number can claim far more than the
+        // source holds. Such a read always fails, so nothing is allocated.
+        let read = if extent.end().is_none_or(|end| end > source.size_bytes()) {
+            Err(Error::Bounds)
+        } else {
+            bytes.resize(start + extent.length as usize, 0);
+            read_source(source, extent.offset, &mut bytes[start..])
+        };
+        if let Err(error) = read {
             out.add(
                 DamageKind::Unreadable,
                 Severity::Error,
