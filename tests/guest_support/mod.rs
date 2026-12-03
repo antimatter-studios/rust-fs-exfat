@@ -180,7 +180,7 @@ pub fn stage_image(host: &Path) -> String {
         "scratch=\"$(mktemp -d /var/tmp/exfat-oracle.XXXXXX)\"\n\
          trap 'rm -rf \"$scratch\"' EXIT\n\
          image=\"$scratch/{name}\"\n\
-         cp --sparse=always {source} \"$image\"\n",
+         cp --reflink=auto --sparse=always {source} \"$image\"\n",
         name = host.file_name().unwrap().to_string_lossy(),
         source = quote(&guest_path(host)),
     )

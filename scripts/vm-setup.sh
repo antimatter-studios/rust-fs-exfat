@@ -42,7 +42,7 @@ set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 
 apt-get update -qq
-apt-get install -y -qq exfatprogs util-linux coreutils python3 curl gcc libc6-dev pkg-config \
+apt-get install -y -qq exfatprogs e2fsprogs util-linux coreutils python3 curl gcc libc6-dev pkg-config \
     git make autoconf automake libfuse-dev >/dev/null
 modprobe loop
 modprobe fuse

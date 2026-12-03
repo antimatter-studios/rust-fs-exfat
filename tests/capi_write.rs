@@ -30,7 +30,7 @@ impl Scratch {
             ));
         std::fs::create_dir_all(&directory).unwrap();
         let image = directory.join("volume.img");
-        std::fs::write(&image, bytes).unwrap();
+        image_support::sparse_copy_bytes(bytes, &image);
         Self { directory, image }
     }
 }

@@ -96,7 +96,7 @@ export TZ=UTC
         script.push_str(&format!(
             "fsck.exfat -n \"$loop\"\n\
              /opt/relan-exfat/sbin/exfatfsck -n \"$loop\"\n\
-             cp --sparse=always \"$image\" {destination}\n",
+             cp --reflink=auto --sparse=always \"$image\" {destination}\n",
             destination = quote(&guest_path(path)),
         ));
     }

@@ -35,7 +35,7 @@ impl WriteImage {
         let path = directory.join(format!("allocation-s{sector}-c{cluster}.img"));
         let script = format!(
             r#"
-for tool in mkfs.exfat fsck.exfat losetup mount umount mountpoint modprobe python3 truncate cp mktemp mkdir rm; do
+for tool in mkfs.exfat fsck.exfat losetup mount umount mountpoint modprobe python3 truncate cp mktemp mkdir rm realpath flock mv; do
     command -v "$tool" >/dev/null || {{ echo "missing $tool; run 'chore vm:provision'" >&2; exit 1; }}
 done
 scratch="$(mktemp -d /var/tmp/exfat-write.XXXXXX)"
@@ -51,14 +51,44 @@ cleanup() {{
     exit "$status"
 }}
 trap cleanup EXIT
+destination={destination}
 image="$scratch/new.img"
-truncate -s {size} "$image"
-loop="$(losetup -f --show -b {sector} "$image")"
-mkfs.exfat -c {cluster} -L ALLOCATION "$loop" >/dev/null
-modprobe exfat || {{ echo "missing exfat module; run 'chore vm:provision'" >&2; exit 1; }}
-mkdir "$scratch/mnt"
-mount -t exfat "$loop" "$scratch/mnt"
-mkdir "$scratch/mnt/keep"
+seed_dir=''
+seed=''
+if [ "${{EXFAT_GUEST_SCRATCH:-}}" = /repo/tmp ]; then
+    # guest-suite owns this mount and all the directories in it. The image
+    # destination must be a new regular file in this run's test directory.
+    parent="$(realpath -e "$(dirname "$destination")")"
+    case "$parent" in /repo/tmp/linux-write-*) ;; *) exit 1 ;; esac
+    [ "$parent" = "$(dirname "$destination")" ] &&
+        [ ! -e "$destination" ] && [ ! -L "$destination" ] &&
+        mountpoint -q /repo/tmp && [ "$(realpath -e /repo/tmp/.write-seeds)" = /repo/tmp/.write-seeds ] ||
+        exit 1
+    image="$destination"
+    seed_dir=/repo/tmp/.write-seeds
+elif [ "${{FLTH_GUEST:-}}" = 1 ] && [ "${{TMPDIR:-}}" = /var/tmp/flth-tmp ] &&
+    mountpoint -q /var/tmp && [ "$(realpath -e "$TMPDIR")" = "$TMPDIR" ]; then
+    # In a host-led session the harness gives each run its own guest /var/tmp.
+    seed_dir="$TMPDIR/exfat-write-seeds"
+    mkdir -p -m 700 -- "$seed_dir"
+    [ "$(realpath -e "$seed_dir")" = "$seed_dir" ] || exit 1
+fi
+if [ -n "$seed_dir" ]; then
+    seed="$seed_dir/s{sector}-c{cluster}-"{size}".img"
+    exec 9>"$seed.lock"
+    flock 9
+    if [ -f "$seed" ] && [ ! -L "$seed" ]; then
+        cp --reflink=auto --sparse=always "$seed" "$image"
+    fi
+fi
+if [ ! -f "$image" ]; then
+    truncate -s {size} "$image"
+    loop="$(losetup -f --show -b {sector} "$image")"
+    mkfs.exfat -c {cluster} -L ALLOCATION "$loop" >/dev/null
+    modprobe exfat || {{ echo "missing exfat module; run 'chore vm:provision'" >&2; exit 1; }}
+    mkdir "$scratch/mnt"
+    mount -t exfat "$loop" "$scratch/mnt"
+    mkdir "$scratch/mnt/keep"
 python3 - "$scratch/mnt/keep/sentinel.bin" {cluster} <<'PY'
 import os, sys
 with open(sys.argv[1], 'wb') as output:
@@ -66,21 +96,28 @@ with open(sys.argv[1], 'wb') as output:
 os.utime(sys.argv[1], (1700000000, 1700000000))
 os.utime(os.path.dirname(sys.argv[1]), (1700000000, 1700000000))
 PY
-umount "$scratch/mnt"
+    umount "$scratch/mnt"
+fi
+if [ -z "$loop" ]; then
+    loop="$(losetup -f --show -b {sector} "$image")"
+fi
 fsck.exfat -n "$loop"
 losetup -d "$loop"
 loop=''
-cp --sparse=always "$image" {destination}
+if [ -n "$seed" ] && [ ! -f "$seed" ]; then
+    partial="$(mktemp "${{seed}}.XXXXXX")"
+    cp --reflink=auto --sparse=always "$image" "$partial"
+    mv -T -- "$partial" "$seed"
+fi
+if [ "$image" != "$destination" ]; then
+    cp --reflink=auto --sparse=always "$image" "$destination"
+fi
 "#,
             destination = quote(&guest_path(&path)),
             size = quote(size),
         );
-        guest(
-            tier,
-            &format!("format and seed s{sector}/c{cluster}"),
-            &script,
-        )
-        .success("fresh write image (run `chore vm:provision` for guest tools)");
+        guest(tier, &format!("prepare seed s{sector}/c{cluster}"), &script)
+            .success("fresh write image (run `chore vm:provision` for guest tools)");
         assert!(
             path.is_file(),
             "the guest did not return its detached image"
@@ -123,8 +160,16 @@ impl WriteImage {
 scratch="$(mktemp -d /var/tmp/exfat-oracle.XXXXXX)"
 trap 'rm -rf "$scratch"' EXIT
 check() {
-    cp --sparse=always "$2" "$scratch/image"
-    if fsck.exfat -n "$scratch/image" > "$scratch/out" 2>&1; then
+    local image="$scratch/image"
+    if [ "${EXFAT_GUEST_SCRATCH:-}" = /repo/tmp ] &&
+        [[ "$2" == /repo/tmp/linux-write-*/* ]] &&
+        [ -f "$2" ] && [ "$(realpath -e "$2")" = "$2" ] &&
+        mountpoint -q /repo/tmp; then
+        image="$2"
+    else
+        cp --reflink=auto --sparse=always "$2" "$image"
+    fi
+    if fsck.exfat -n "$image" > "$scratch/out" 2>&1; then
         echo "checkpoint clean: $1"
     else
         echo "checkpoint refused: $1 (status $?)"

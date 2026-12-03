@@ -38,6 +38,10 @@ sha2 = "=0.10.9"
 unicode-normalization = "=0.1.24"
 serde_json = "=1.0.149"
 
+# Native copy-on-write snapshots for test images.
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dev-dependencies]
+libc = "=0.2.191"
+
 [workspace]
 exclude = ["fuzz"]
 

@@ -81,27 +81,65 @@ impl BlockRead for Image {
 }
 
 pub fn sparse_copy(source: &Path, destination: &Path) {
-    sparse_copy_device(&Image::open(source), destination);
+    #[cfg(target_os = "macos")]
+    {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        let from = CString::new(source.as_os_str().as_bytes()).unwrap();
+        let to = CString::new(destination.as_os_str().as_bytes()).unwrap();
+        // SAFETY: Both NUL-terminated paths live through the call.
+        if unsafe { libc::clonefile(from.as_ptr(), to.as_ptr(), 0) } == 0 {
+            return;
+        }
+    }
+
+    let image = Image::open(source);
+    let output = File::create_new(destination).unwrap();
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        let input = image.file.lock().unwrap();
+        // SAFETY: Both descriptors are live, and FICLONE takes the source
+        // descriptor by value.
+        if unsafe { libc::ioctl(output.as_raw_fd(), libc::FICLONE, input.as_raw_fd()) } == 0 {
+            return;
+        }
+    }
+    sparse_write(output, image.size_bytes(), |offset, buffer| {
+        image.read_at(offset, buffer).unwrap();
+    });
 }
 
 pub fn sparse_copy_device(source: &dyn BlockRead, destination: &Path) {
-    let mut destination = File::create_new(destination).unwrap();
-    let length = source.size_bytes();
+    let output = File::create_new(destination).unwrap();
+    sparse_write(output, source.size_bytes(), |offset, buffer| {
+        source.read_at(offset, buffer).unwrap();
+    });
+}
+
+pub fn sparse_copy_bytes(bytes: &[u8], destination: &Path) {
+    let output = File::create_new(destination).unwrap();
+    sparse_write(output, bytes.len() as u64, |offset, buffer| {
+        let start = offset as usize;
+        buffer.copy_from_slice(&bytes[start..start + buffer.len()]);
+    });
+}
+
+fn sparse_write(mut output: File, length: u64, mut read: impl FnMut(u64, &mut [u8])) {
     let mut buffer = vec![0; CHUNK];
     let mut offset = 0;
     while offset < length {
         let count = (length - offset).min(CHUNK as u64) as usize;
-        source.read_at(offset, &mut buffer[..count]).unwrap();
+        read(offset, &mut buffer[..count]);
         for block in buffer[..count].chunks(4096) {
             if block.iter().any(|byte| *byte != 0) {
-                destination.seek(SeekFrom::Start(offset)).unwrap();
-                destination.write_all(block).unwrap();
+                output.seek(SeekFrom::Start(offset)).unwrap();
+                output.write_all(block).unwrap();
             }
             offset += block.len() as u64;
         }
     }
-    destination.set_len(length).unwrap();
-    destination.sync_all().unwrap();
+    output.set_len(length).unwrap();
 }
 
 pub struct Snapshot(Image);
