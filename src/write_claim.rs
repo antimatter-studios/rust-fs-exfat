@@ -835,6 +835,7 @@ impl Device {
     }
 
     /// Make the target at least `len` bytes.
+    #[cfg(any(feature = "cli", all(test, unix)))]
     fn grow(&mut self, len: u64) -> std::io::Result<()> {
         if self.size < len {
             let file = self
@@ -853,12 +854,14 @@ impl Device {
     /// Unix, by device and inode, from the handle `create_new` returned, kept until the
     /// claim has been made. Where that cannot be told the empty file is left, and the
     /// error says so.
+    #[cfg(any(feature = "cli", all(test, unix)))]
     pub(crate) fn create(path: &Path, start: u64, end: u64) -> Result<Device> {
         Device::create_between(path, start, end, || {})
     }
 
     /// [`Device::create`], with `between` run after the file is made and before it
     /// is claimed: where a test changes the path.
+    #[cfg(any(feature = "cli", all(test, unix)))]
     fn create_between(path: &Path, start: u64, end: u64, between: impl FnOnce()) -> Result<Device> {
         let made = std::fs::OpenOptions::new()
             .write(true)
@@ -982,7 +985,7 @@ impl fs_core::BlockDevice for Device {
 }
 
 /// Whether `path` still names the file `made` is a handle of.
-#[cfg(unix)]
+#[cfg(all(unix, any(feature = "cli", test)))]
 fn same_file_at(made: &std::fs::File, path: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     match (made.metadata(), std::fs::symlink_metadata(path)) {
@@ -993,6 +996,7 @@ fn same_file_at(made: &std::fs::File, path: &Path) -> bool {
 
 /// What a failed `create_new` says: a name that is there is no file to make, and a
 /// symbolic link that leads nowhere is said to be one. The caller names the path.
+#[cfg(any(feature = "cli", all(test, unix)))]
 fn made_error(error: std::io::Error, path: &Path) -> Error {
     if error.kind() != std::io::ErrorKind::AlreadyExists {
         return Error::Io(error);
@@ -1010,6 +1014,7 @@ fn made_error(error: std::io::Error, path: &Path) -> Error {
 }
 
 /// `error`, with what became of the file made for it.
+#[cfg(any(feature = "cli", all(test, unix)))]
 fn with_note(error: Error, note: &str) -> Error {
     match error {
         Error::Io(e) => Error::Io(std::io::Error::new(e.kind(), format!("{e}; {note}"))),
