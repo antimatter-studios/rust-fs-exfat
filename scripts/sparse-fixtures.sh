@@ -1,62 +1,29 @@
 #!/usr/bin/env bash
-# sparse-fixtures.sh DIR
-#
-# Give the zero-filled ranges of every DIR/*.img back to the file system,
-# without changing one byte any reader sees.
-#
-# actions/download-artifact writes every file dense. The fixtures job's 14
-# images are 8 to 512 MiB volumes that are almost all zeros: the `fixtures`
-# artifact of CI run 46193140417 unpacks to 1,292 MiB of images, of which
-# 116 MiB are 4 KiB blocks that are not all zeros (counted on a download of
-# that artifact), and each Linux job that downloads it held all 1,292 MiB.
-# Digging holes only deallocates blocks that already read as zeros, so the
-# contents stay as they were.
-#
-# This proves that instead of assuming it. It writes the SHA-256 of every
-# image before and after to tmp/logs/sparse-fixtures.before.sha256 and
-# .after.sha256, prints both lists, and fails, naming each image, if any
-# digest changed. It prints the image count and the allocated size before
-# and after.
-#
-# It fails, never skips, when DIR holds no image or fallocate is missing.
+# The fixture producer uses GNU tar to record zero ranges as holes. The Linux
+# and macOS consumers extract that sparse archive and verify every file against
+# the producer's manifest before a tier can see it.
 set -euo pipefail
 
-dir="${1:?usage: sparse-fixtures.sh DIR}"
-logs=tmp/logs
-mkdir -p "$logs"
-
-command -v fallocate >/dev/null || {
-    echo "sparse-fixtures: fallocate (util-linux) is missing" >&2
-    exit 1
-}
-
-shopt -s nullglob
-images=("$dir"/*.img)
-if [ "${#images[@]}" -eq 0 ]; then
-    echo "sparse-fixtures: no images in $dir" >&2
-    exit 1
-fi
-
-before="$logs/sparse-fixtures.before.sha256"
-after="$logs/sparse-fixtures.after.sha256"
-
-allocated() { du -k --total "${images[@]}" | tail -n 1 | cut -f1; }
-
-sha256sum "${images[@]}" > "$before"
-kib_before=$(allocated)
-for image in "${images[@]}"; do
-    fallocate --dig-holes "$image"
-done
-sha256sum "${images[@]}" > "$after"
-kib_after=$(allocated)
-
-echo "SHA-256 before digging holes:"; cat "$before"
-echo "SHA-256 after digging holes:"; cat "$after"
-if ! cmp -s "$before" "$after"; then
-    echo "sparse-fixtures: an image's contents changed:" >&2
-    diff "$before" "$after" >&2 || true
-    exit 1
-fi
-
-echo "sparse-fixtures: ${#images[@]} images in $dir, SHA-256 identical before and after," \
-     "allocated $((kib_before / 1024)) MiB before, $((kib_after / 1024)) MiB after"
+case "${1:-}" in
+    pack)
+        test-disks/build-fixtures.sh --check
+        mkdir -p tmp
+        cd test-disks
+        shasum -a 256 exfat-* > ../tmp/fixtures.sha256
+        for image in exfat-*.img; do
+            fallocate --dig-holes "$image"
+        done
+        tar --format=pax --sparse -czf ../tmp/fixtures.tar.gz \
+            exfat-* -C ../tmp fixtures.sha256
+        ;;
+    unpack)
+        tar -xzf tmp/fixtures.tar.gz -C test-disks
+        (cd test-disks && shasum -a 256 --strict --check fixtures.sha256)
+        test-disks/build-fixtures.sh --check
+        rm test-disks/fixtures.sha256
+        ;;
+    *)
+        echo "usage: sparse-fixtures.sh pack|unpack" >&2
+        exit 2
+        ;;
+esac
