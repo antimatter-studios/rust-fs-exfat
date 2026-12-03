@@ -10,7 +10,10 @@ structured CLI output. A C compiler is required by the unit header check and
 the oracle's static-library link test.
 
 Each test tier uses rust-fs-core's tier.sh, refuses skipped and ignored tests,
-and checks a minimum executed count. Logs stay in tmp/logs/.
+and checks a minimum executed count. Logs stay in tmp/logs/. A passing
+tier warns when it exceeds either measured budget by up to 10% and exits
+65 when it exceeds either by more than 10%. A failing command keeps its
+exit status.
 
 ## Shared Linux guest
 
