@@ -43,6 +43,7 @@ pub mod capi;
 pub mod check;
 #[cfg(feature = "cli")]
 pub mod cli;
+mod cluster_list;
 #[cfg(feature = "test-support")]
 pub mod conformance;
 pub mod device;

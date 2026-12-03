@@ -1,5 +1,7 @@
 use crate::scale_support as support;
 
+use crate::memory_support::peak_heap;
+use crate::support as base;
 use fs_exfat::volume::{ReadLimits, Volume};
 use fs_exfat::Error;
 use std::os::unix::fs::FileExt;
@@ -7,6 +9,7 @@ use support::{Image, OLD_CAP};
 
 #[test]
 fn default_file_reads_and_fat_walks_exceed_a_million_clusters_without_truncation() {
+    an_unbroken_fat_chain_is_not_held_one_number_per_cluster();
     for contiguous in [false, true] {
         let image = Image::sparse(OLD_CAP + 4096, 0);
         image.long_file(OLD_CAP + 1, contiguous);
@@ -78,8 +81,61 @@ fn contiguous_files_need_no_per_cluster_index_budget() {
     ));
 }
 
+/// No two clusters of the chain are in order.
+fn a_scattered_chain_holds_no_more_than_the_budget() {
+    for (count, in_order) in [(513u32, 1), (513, 3), (2049, 1), (2049, 1500)] {
+        let image = Image::sparse(8192, 0);
+        image.long_file(count, false);
+        let first = image.allocated as u32 + 2;
+        // The chain starts in order, then goes back from its last cluster.
+        let mut chain: Vec<u32> = (first..first + in_order).collect();
+        chain.extend((first + in_order..first + count).rev());
+        for pair in chain.windows(2) {
+            let entry = 24 * 512 + u64::from(pair[0]) * 4;
+            image
+                .file
+                .write_all_at(&pair[1].to_le_bytes(), entry)
+                .unwrap();
+        }
+        let last = 24 * 512 + u64::from(chain[count as usize - 1]) * 4;
+        image.file.write_all_at(&[0xff; 4], last).unwrap();
+        let limits = ReadLimits {
+            max_metadata_bytes: count as usize * 4,
+            ..ReadLimits::default()
+        };
+        let volume = Volume::open_with_limits(&image, limits).unwrap();
+        let entry = volume.root_directory().unwrap().remove(0);
+        let (file, peak) = peak_heap(|| volume.open_file(&entry).unwrap());
+        assert!(peak <= limits.max_metadata_bytes, "{count}: {peak} bytes");
+        for (index, cluster) in chain.iter().enumerate() {
+            let offset = image.heap + u64::from(cluster - 2) * 512;
+            image
+                .file
+                .write_all_at(&(index as u32).to_le_bytes(), offset)
+                .unwrap();
+        }
+        for index in 0..count {
+            let mut bytes = [0; 4];
+            file.read_at(u64::from(index) * 512, &mut bytes).unwrap();
+            assert_eq!(u32::from_le_bytes(bytes), index);
+        }
+    }
+}
+
+/// An unbroken chain of a million clusters opens without one number for each.
+fn an_unbroken_fat_chain_is_not_held_one_number_per_cluster() {
+    let image = Image::sparse(OLD_CAP + 4096, 0);
+    image.long_file(OLD_CAP + 1, false);
+    let volume = Volume::open(&image).unwrap();
+    let entry = volume.root_directory().unwrap().remove(0);
+    let (file, peak) = peak_heap(|| volume.open_file(&entry).unwrap());
+    assert_eq!(file.len(), u64::from(OLD_CAP + 1) * 512);
+    assert!(peak < 256 << 10, "the open held {peak} bytes");
+}
+
 #[test]
 fn fat_chain_index_budget_is_exact_and_over_budget_is_an_error() {
+    a_scattered_chain_holds_no_more_than_the_budget();
     let image = Image::sparse(4096, 0);
     image.long_file(2048, false);
     let limits = ReadLimits {

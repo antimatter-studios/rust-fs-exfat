@@ -12,7 +12,9 @@
 use super::{boot_checksum, entry_set_checksum, name_hash, u16_at, u32_at, u64_at, ENTRY_SIZE};
 use crate::salvage::Severity;
 use serde::{Serialize, Serializer};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::hash_map::RandomState;
+use std::collections::BTreeMap;
+use std::hash::BuildHasher;
 use std::ops::ControlFlow;
 
 macro_rules! rules {
@@ -695,6 +697,76 @@ impl RootStreams {
 /// Names one directory may hold before duplicate names stop being checked.
 const MAX_NAME_UNITS: usize = 4 * 1024 * 1024;
 
+/// The different names of one directory. They lie one after another in one
+/// buffer, since a directory may hold hundreds of thousands.
+#[derive(Default)]
+struct Names {
+    units: Vec<u16>,
+    /// Where each name ends in `units`.
+    ends: Vec<u32>,
+    /// Open addressing: one more than a name's index in `ends`, or zero.
+    table: Vec<u32>,
+    /// Keys chosen per run, so no image can place its names badly.
+    hashes: RandomState,
+    /// The units of every name offered, repeats included.
+    offered: usize,
+}
+
+impl Names {
+    fn name(&self, index: usize) -> &[u16] {
+        let start = match index {
+            0 => 0,
+            _ => self.ends[index - 1] as usize,
+        };
+        &self.units[start..self.ends[index] as usize]
+    }
+
+    /// The slot of `name` in `table`, or the empty one where it belongs.
+    fn slot(&self, table: &[u32], name: &[u16]) -> usize {
+        let mut slot = self.hashes.hash_one(name) as usize % table.len();
+        while table[slot] != 0 && self.name(table[slot] as usize - 1) != name {
+            slot = (slot + 1) % table.len();
+        }
+        slot
+    }
+
+    /// Adds a name and says whether it was new, or `None` when the machine
+    /// refuses the memory.
+    fn insert(&mut self, name: impl ExactSizeIterator<Item = u16>) -> Option<bool> {
+        self.offered += name.len();
+        self.units.try_reserve(name.len()).ok()?;
+        self.ends.try_reserve(1).ok()?;
+        if (self.ends.len() + 1) * 4 > self.table.len() * 3 {
+            self.grow()?;
+        }
+        let start = self.units.len();
+        self.units.extend(name);
+        let slot = self.slot(&self.table, &self.units[start..]);
+        if self.table[slot] != 0 {
+            self.units.truncate(start);
+            return Some(false);
+        }
+        self.ends.push(self.units.len() as u32);
+        self.table[slot] = self.ends.len() as u32;
+        Some(true)
+    }
+
+    fn grow(&mut self) -> Option<()> {
+        // Each name is in `ends`, so the old table need not outlive this.
+        let size = (self.table.len() * 2).max(64);
+        self.table = Vec::new();
+        let mut table = Vec::new();
+        table.try_reserve_exact(size).ok()?;
+        table.resize(size, 0);
+        for index in 0..self.ends.len() {
+            let slot = self.slot(&table, self.name(index));
+            table[slot] = index as u32 + 1;
+        }
+        self.table = table;
+        Some(())
+    }
+}
+
 /// Checks a directory's entries one at a time, in order, so a caller can feed
 /// it cluster by cluster. Entry sets are gathered across clusters.
 pub struct DirectoryRules<'a> {
@@ -705,9 +777,9 @@ pub struct DirectoryRules<'a> {
     expected: usize,
     skipping_critical: bool,
     first_entry: Option<u64>,
-    names: HashSet<Vec<u16>>,
-    name_units: usize,
+    names: Names,
     names_skipped: bool,
+    names_refused: bool,
     streams: RootStreams,
     labels: usize,
     guids: usize,
@@ -719,7 +791,8 @@ pub struct DirectoryRules<'a> {
 pub struct DirectoryOutcome {
     pub subdirectories: Vec<EntryAllocation>,
     pub streams: RootStreams,
-    /// Duplicate names stopped being checked at the name budget.
+    /// Duplicate names stopped being checked: at the name budget, or when
+    /// memory for a name was refused.
     pub names_skipped: bool,
 }
 
@@ -733,9 +806,9 @@ impl<'a> DirectoryRules<'a> {
             expected: 0,
             skipping_critical: false,
             first_entry: None,
-            names: HashSet::new(),
-            name_units: 0,
+            names: Names::default(),
             names_skipped: false,
+            names_refused: false,
             streams: RootStreams::default(),
             labels: 0,
             guids: 0,
@@ -821,15 +894,28 @@ impl<'a> DirectoryRules<'a> {
 
     /// Ends the directory: a set still open is truncated, and the root's
     /// required entries are counted.
-    pub fn finish(mut self, out: &mut DeviationReport) -> DirectoryOutcome {
+    pub fn finish(self, out: &mut DeviationReport) -> DirectoryOutcome {
+        self.close(true, out).0
+    }
+
+    /// Ends the directory, and also says whether memory for its names was
+    /// refused. Without `ended`, no more of it could be read: a set still open
+    /// may go on there, so it is not truncated.
+    pub(crate) fn close(
+        mut self,
+        ended: bool,
+        out: &mut DeviationReport,
+    ) -> (DirectoryOutcome, bool) {
         if let Some((primary, offset)) = self.set.first().copied() {
-            out.report(Rule::SetTruncated, offset + 1, 1, || {
-                format!(
-                    "SecondaryCount {} runs past the directory's end after {} entries",
-                    primary[1],
-                    self.set.len()
-                )
-            });
+            if ended {
+                out.report(Rule::SetTruncated, offset + 1, 1, || {
+                    format!(
+                        "SecondaryCount {} runs past the directory's end after {} entries",
+                        primary[1],
+                        self.set.len()
+                    )
+                });
+            }
             self.evaluate(false, out);
         }
         if self.root {
@@ -855,11 +941,12 @@ impl<'a> DirectoryRules<'a> {
                 });
             }
         }
-        DirectoryOutcome {
+        let outcome = DirectoryOutcome {
             subdirectories: self.subdirectories,
             streams: self.streams,
             names_skipped: self.names_skipped,
-        }
+        };
+        (outcome, self.names_refused)
     }
 
     fn system_entry(
@@ -1198,15 +1285,16 @@ impl<'a> DirectoryRules<'a> {
         if self.names_skipped {
             return;
         }
-        if self.name_units + text.len() > MAX_NAME_UNITS {
+        if self.names.offered + text.len() > MAX_NAME_UNITS {
             self.names_skipped = true;
             return;
         }
-        self.name_units += text.len();
-        if !self
-            .names
-            .insert(text.iter().map(|unit| upcased(*unit)).collect())
-        {
+        let Some(new) = self.names.insert(text.iter().map(|unit| upcased(*unit))) else {
+            self.names_skipped = true;
+            self.names_refused = true;
+            return;
+        };
+        if !new {
             out.report(
                 Rule::NameDuplicate,
                 primary_offset,
