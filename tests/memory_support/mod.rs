@@ -14,8 +14,8 @@ static COUNTING: Counting = Counting;
 thread_local! {
     static LIVE: Cell<isize> = const { Cell::new(0) };
     static PEAK: Cell<isize> = const { Cell::new(0) };
-    /// The byte-aligned size to refuse, and how many of it to allow first.
-    static REFUSE: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
+    /// The layout to refuse, and how many of it to allow first.
+    static REFUSE: Cell<Option<(Layout, usize)>> = const { Cell::new(None) };
 }
 
 fn count(change: isize) {
@@ -28,8 +28,8 @@ fn count(change: isize) {
 fn refused(layout: Layout) -> bool {
     REFUSE
         .try_with(|refuse| match refuse.get() {
-            Some((size, before)) if layout.size() == size && layout.align() == 1 => {
-                refuse.set(before.checked_sub(1).map(|left| (size, left)));
+            Some((wanted, before)) if layout == wanted => {
+                refuse.set(before.checked_sub(1).map(|left| (wanted, left)));
                 before == 0
             }
             _ => false,
@@ -57,6 +57,9 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        if Layout::from_size_align(size, layout.align()).is_ok_and(refused) {
+            return std::ptr::null_mut();
+        }
         count(size as isize - layout.size() as isize);
         unsafe { System.realloc(pointer, layout, size) }
     }
@@ -71,14 +74,14 @@ pub fn peak_heap<Value>(work: impl FnOnce() -> Value) -> (Value, usize) {
     (value, (PEAK.get() - before) as usize)
 }
 
-/// Runs `work` with one of this thread's byte buffers of exactly `size` bytes
+/// Runs `work` with one of this thread's allocations of exactly `layout`
 /// refused, after `before` of them, and says whether one was.
 pub fn refuse_allocation<Value>(
-    size: usize,
+    layout: Layout,
     before: usize,
     work: impl FnOnce() -> Value,
 ) -> (Value, bool) {
-    REFUSE.set(Some((size, before)));
+    REFUSE.set(Some((layout, before)));
     let value = work();
     (value, REFUSE.take().is_none())
 }
