@@ -2,7 +2,10 @@
 //! report. These prove the formatter and the reader agree; the macOS oracle in
 //! `tests/oracle/mkfs.rs` is what proves they agree with anything else.
 
-use fs_core::{BlockDevice, BlockRead, FileDevice};
+mod compact_image;
+
+use compact_image::CompactImage;
+use fs_core::{BlockDevice, BlockRead, FileDevice, ReadOnlyDevice};
 use fs_exfat::boot::BootRegions;
 use fs_exfat::device::Reader;
 use fs_exfat::mkfs::{self, FormatError, FormatOptions, Layout};
@@ -181,7 +184,7 @@ fn default_cluster_sizes_follow_the_documented_steps() {
 fn every_sector_size_and_small_size_is_accepted_and_checks_clean() {
     for sector in [512, 1024, 2048, 4096] {
         for length in [MIB, 3 * MIB + 511, 64 * MIB, 300 * MIB] {
-            let device = Memory::new(length);
+            let device = CompactImage::new(length);
             let layout = mkfs::format(&device, &options(sector)).unwrap();
             assert_eq!(layout.volume_length, length / u64::from(sector));
             assert_eq!(layout.bytes_per_sector(), u64::from(sector));
@@ -189,7 +192,7 @@ fn every_sector_size_and_small_size_is_accepted_and_checks_clean() {
                 layout.cluster_size(),
                 u64::from(mkfs::default_cluster_size(layout.volume_bytes(), sector))
             );
-            assert_accepted(Image(device.snapshot()), &layout);
+            assert_accepted(ReadOnlyDevice::new(device), &layout);
         }
     }
 }
@@ -222,9 +225,9 @@ fn the_fat_and_heap_start_on_the_alignment_and_the_heap_fills_the_volume() {
         let heap_sectors = layout.volume_length - u64::from(layout.cluster_heap_offset);
         let per_cluster = layout.cluster_size() / sector;
         assert_eq!(u64::from(layout.cluster_count), heap_sectors / per_cluster);
-        let device = Memory::new(length);
+        let device = CompactImage::new(length);
         assert_eq!(mkfs::format(&device, &options).unwrap(), layout);
-        assert_accepted(Image(device.snapshot()), &layout);
+        assert_accepted(ReadOnlyDevice::new(device), &layout);
     }
 }
 

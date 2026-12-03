@@ -220,6 +220,21 @@ pub fn seal_boot(region: &mut [u8], sector: usize) {
 
 /// An empty volume with the label "WRITER".
 pub fn format(layout: &Layout) -> (Vec<u8>, Geometry) {
+    format_with_length(layout, |_| layout.bytes as usize)
+}
+
+/// The same volume's metadata prefix. All remaining bytes are zero.
+pub fn format_prefix(layout: &Layout) -> Vec<u8> {
+    format_with_length(layout, |geometry| {
+        geometry.cluster_offset(geometry.root) + (geometry.bitmaps.len() + 2) * 32
+    })
+    .0
+}
+
+fn format_with_length(
+    layout: &Layout,
+    image_length: impl FnOnce(&Geometry) -> usize,
+) -> (Vec<u8>, Geometry) {
     let sector = 1usize << layout.sector_shift;
     let cluster = sector << layout.cluster_shift;
     let sectors = layout.bytes as usize / sector;
@@ -256,7 +271,7 @@ pub fn format(layout: &Layout) -> (Vec<u8>, Geometry) {
         upcase,
         root,
     };
-    let mut image = vec![0u8; layout.bytes as usize];
+    let mut image = vec![0u8; image_length(&geometry)];
     let boot = &mut image[..sector];
     boot[..3].copy_from_slice(&[0xeb, 0x76, 0x90]);
     boot[3..11].copy_from_slice(b"EXFAT   ");
