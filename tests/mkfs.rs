@@ -11,6 +11,7 @@ use fs_exfat::device::Reader;
 use fs_exfat::mkfs::{self, FormatError, FormatOptions, Layout};
 use fs_exfat::primitives::{checksum32, BootRegion, RawUpcaseTable, UninterpretedCounts};
 use fs_exfat::{check, interface};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 const MIB: u64 = 1 << 20;
@@ -22,49 +23,85 @@ enum Event {
     Flush,
 }
 
-/// A writable device in memory that records every write and flush.
+/// Bytes held at a time when a volume is read back.
+const PIECE: usize = 64 << 10;
+
+/// A writable device over a sparse file that records every write and flush.
+/// The file has no name once it is open, so it is gone when the test ends. A
+/// flush is recorded and not passed on: no test here checks durability, so
+/// none of them waits for a disk.
 #[derive(Clone)]
-struct Memory {
-    bytes: Arc<Mutex<Vec<u8>>>,
+struct Sparse {
+    file: Arc<FileDevice>,
     events: Arc<Mutex<Vec<Event>>>,
     writable: bool,
 }
 
-impl Memory {
+impl Sparse {
     fn new(length: u64) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let directory = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tmp");
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join(format!(
+            "mkfs-unit-{}-{}.img",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::File::create_new(&path)
+            .unwrap()
+            .set_len(length)
+            .unwrap();
+        let device = Self::over(FileDevice::open_rw(&path).unwrap());
+        std::fs::remove_file(&path).unwrap();
+        device
+    }
+
+    fn over(file: FileDevice) -> Self {
         Self {
-            bytes: Arc::new(Mutex::new(vec![0; length as usize])),
+            file: Arc::new(file),
             events: Arc::default(),
             writable: true,
         }
     }
 
-    fn snapshot(&self) -> Vec<u8> {
-        self.bytes.lock().unwrap().clone()
+    /// `length` bytes from `offset`; for regions of a few sectors.
+    fn bytes(&self, offset: u64, length: usize) -> Vec<u8> {
+        let mut bytes = vec![0; length];
+        self.read_at(offset, &mut bytes).unwrap();
+        bytes
+    }
+
+    /// The whole device, read-only, for the strict reader.
+    fn image(&self) -> Image {
+        self.image_of(self.size_bytes())
+    }
+
+    /// The first `length` bytes of the device, read-only.
+    fn image_of(&self, length: u64) -> Image {
+        assert!(length <= self.size_bytes());
+        Image {
+            device: self.clone(),
+            length,
+        }
     }
 }
 
-impl BlockRead for Memory {
+impl BlockRead for Sparse {
     fn read_at(&self, offset: u64, output: &mut [u8]) -> fs_core::Result<()> {
-        let bytes = self.bytes.lock().unwrap();
-        let start = offset as usize;
-        output.copy_from_slice(&bytes[start..start + output.len()]);
-        Ok(())
+        self.file.read_at(offset, output)
     }
 
     fn size_bytes(&self) -> u64 {
-        self.bytes.lock().unwrap().len() as u64
+        self.file.size_bytes()
     }
 }
 
-impl BlockDevice for Memory {
+impl BlockDevice for Sparse {
     fn write_at(&self, offset: u64, input: &[u8]) -> fs_core::Result<()> {
         if !self.writable {
             return Err(fs_core::Error::ReadOnly);
         }
-        let mut bytes = self.bytes.lock().unwrap();
-        let start = offset as usize;
-        bytes[start..start + input.len()].copy_from_slice(input);
+        self.file.write_at(offset, input)?;
         self.events
             .lock()
             .unwrap()
@@ -82,18 +119,63 @@ impl BlockDevice for Memory {
     }
 }
 
-/// A read-only copy of formatted bytes, for the strict reader.
-struct Image(Vec<u8>);
+/// A read-only view of the start of a formatted device.
+struct Image {
+    device: Sparse,
+    length: u64,
+}
 
 impl BlockRead for Image {
     fn read_at(&self, offset: u64, output: &mut [u8]) -> fs_core::Result<()> {
-        let start = offset as usize;
-        output.copy_from_slice(&self.0[start..start + output.len()]);
-        Ok(())
+        assert!(offset + output.len() as u64 <= self.length);
+        self.device.read_at(offset, output)
     }
 
     fn size_bytes(&self) -> u64 {
-        self.0.len() as u64
+        self.length
+    }
+}
+
+/// Reads `length` bytes from `left_at` of `left` and from `right_at` of
+/// `right` in pieces, and fails at the first piece that differs.
+#[track_caller]
+fn assert_same_bytes(
+    (left, left_at): (&Sparse, u64),
+    (right, right_at): (&Sparse, u64),
+    length: u64,
+) {
+    let mut position = 0;
+    let (mut one, mut two) = (vec![0; PIECE], vec![0; PIECE]);
+    while position < length {
+        let count = (length - position).min(PIECE as u64) as usize;
+        left.read_at(left_at + position, &mut one[..count]).unwrap();
+        right
+            .read_at(right_at + position, &mut two[..count])
+            .unwrap();
+        if let Some(index) = (0..count).find(|&index| one[index] != two[index]) {
+            panic!(
+                "byte {} is {:#04x} on the left and {:#04x} on the right",
+                position + index as u64,
+                one[index],
+                two[index]
+            );
+        }
+        position += count as u64;
+    }
+}
+
+/// Reads `range` in pieces and fails at the first byte that is not zero.
+#[track_caller]
+fn assert_zero(device: &Sparse, range: std::ops::Range<u64>) {
+    let mut piece = vec![0; PIECE];
+    let mut position = range.start;
+    while position < range.end {
+        let count = (range.end - position).min(PIECE as u64) as usize;
+        device.read_at(position, &mut piece[..count]).unwrap();
+        if let Some(index) = piece[..count].iter().position(|&byte| byte != 0) {
+            panic!("byte {} is not zero", position + index as u64);
+        }
+        position += count as u64;
     }
 }
 
@@ -234,40 +316,37 @@ fn the_fat_and_heap_start_on_the_alignment_and_the_heap_fills_the_volume() {
 #[test]
 fn a_texfat_volume_has_two_equal_fats_and_two_bitmaps() {
     for sector in [512, 4096] {
-        let device = Memory::new(64 * MIB);
+        let device = Sparse::new(64 * MIB);
         let options = FormatOptions {
             number_of_fats: 2,
             ..options(sector)
         };
         let layout = mkfs::format(&device, &options).unwrap();
         assert_eq!(layout.bitmaps.len(), 2);
-        let bytes = device.snapshot();
-        let sector = layout.bytes_per_sector() as usize;
-        let fat = |copy: usize| {
-            let start = (layout.fat_offset as usize + copy * layout.fat_length as usize) * sector;
-            bytes[start..start + layout.fat_length as usize * sector].to_vec()
-        };
-        assert_eq!(fat(0), fat(1));
+        let sector = layout.bytes_per_sector();
+        let fat_bytes = u64::from(layout.fat_length) * sector;
+        let first = u64::from(layout.fat_offset) * sector;
+        assert_same_bytes((&device, first), (&device, first + fat_bytes), fat_bytes);
         let root = mkfs::root_entries(&layout);
         assert_eq!(&root[32..34], &[0x81, 0]);
         assert_eq!(&root[64..66], &[0x81, 1]);
-        assert_accepted(Image(bytes), &layout);
+        assert_accepted(device.image(), &layout);
     }
 }
 
 #[test]
 fn both_boot_regions_are_equal_and_carry_their_checksum() {
     for sector in [512usize, 4096] {
-        let device = Memory::new(8 * MIB);
+        let device = Sparse::new(8 * MIB);
         mkfs::format(&device, &options(sector as u32)).unwrap();
-        let bytes = device.snapshot();
+        let bytes = device.bytes(0, 24 * sector);
         let main = &bytes[..12 * sector];
         assert_eq!(main, &bytes[12 * sector..24 * sector]);
         let region = BootRegion::parse(main, sector).unwrap();
         assert!(region.checksum_valid && region.extended_signatures_valid);
         assert!(main[120..510].iter().all(|&byte| byte == 0xF4));
         assert!(main[9 * sector..11 * sector].iter().all(|&byte| byte == 0));
-        let regions = BootRegions::read(&Reader::new(Image(bytes))).unwrap();
+        let regions = BootRegions::read(&Reader::new(device.image())).unwrap();
         assert!(regions.main.valid() && regions.backup.valid());
         assert!(regions.differences.is_empty());
     }
@@ -275,7 +354,7 @@ fn both_boot_regions_are_equal_and_carry_their_checksum() {
 
 #[test]
 fn the_boot_sector_is_written_last_after_a_flush() {
-    let device = Memory::new(8 * MIB);
+    let device = Sparse::new(8 * MIB);
     mkfs::format(&device, &options(512)).unwrap();
     let events = device.events.lock().unwrap();
     let count = events.len();
@@ -291,7 +370,7 @@ fn the_boot_sector_is_written_last_after_a_flush() {
 
 #[test]
 fn a_later_format_keeps_the_oem_parameters() {
-    let device = Memory::new(16 * MIB);
+    let device = Sparse::new(16 * MIB);
     let first = mkfs::format(&device, &options(512)).unwrap();
     assert!(!first.oem_parameters_preserved);
     // A Flash Parameters structure (section 3.3.4) in Parameters[0], resealed
@@ -301,7 +380,7 @@ fn a_later_format_keeps_the_oem_parameters() {
     parameters[16..20].copy_from_slice(&(4u32 << 20).to_le_bytes());
     let mut oem = [0u8; 512];
     oem[..480].copy_from_slice(&parameters);
-    let mut region = device.snapshot()[..12 * 512].to_vec();
+    let mut region = device.bytes(0, 12 * 512);
     region[9 * 512..10 * 512].copy_from_slice(&oem);
     let sealed = mkfs::boot_region(&first, &parameters);
     assert_eq!(sealed[..11 * 512], region[..11 * 512]);
@@ -315,15 +394,15 @@ fn a_later_format_keeps_the_oem_parameters() {
     };
     let layout = mkfs::format(&device, &second).unwrap();
     assert!(layout.oem_parameters_preserved);
-    let bytes = device.snapshot();
+    let bytes = device.bytes(0, 24 * 512);
     assert_eq!(bytes[9 * 512..9 * 512 + 480], parameters);
     assert_eq!(bytes[21 * 512..21 * 512 + 480], parameters);
-    assert_accepted(Image(bytes), &layout);
+    assert_accepted(device.image(), &layout);
 }
 
 #[test]
 fn an_invalid_existing_boot_region_leaves_null_parameters() {
-    let device = Memory::new(8 * MIB);
+    let device = Sparse::new(8 * MIB);
     let layout = mkfs::format(&device, &options(512)).unwrap();
     let mut damaged = mkfs::boot_region(&layout, &[0x55; 480]);
     damaged[9 * 512] ^= 1; // the checksum no longer matches
@@ -331,15 +410,13 @@ fn an_invalid_existing_boot_region_leaves_null_parameters() {
     device.write_at(12 * 512, &damaged).unwrap();
     let layout = mkfs::format(&device, &options(512)).unwrap();
     assert!(!layout.oem_parameters_preserved);
-    assert!(device.snapshot()[9 * 512..10 * 512]
-        .iter()
-        .all(|&byte| byte == 0));
+    assert!(device.bytes(9 * 512, 512).iter().all(|&byte| byte == 0));
 }
 
 #[test]
 fn the_same_options_give_the_same_bytes() {
-    let first = Memory::new(32 * MIB);
-    let second = Memory::new(32 * MIB);
+    let first = Sparse::new(32 * MIB);
+    let second = Sparse::new(32 * MIB);
     let options = FormatOptions {
         guid: Some(*b"0123456789abcdef"),
         partition_offset: 2048,
@@ -347,8 +424,9 @@ fn the_same_options_give_the_same_bytes() {
     };
     mkfs::format(&first, &options).unwrap();
     mkfs::format(&second, &options).unwrap();
-    assert_eq!(first.snapshot(), second.snapshot());
-    let volume = interface::open_device(Image(first.snapshot()), 0).unwrap();
+    assert_eq!(first.size_bytes(), second.size_bytes());
+    assert_same_bytes((&first, 0), (&second, 0), first.size_bytes());
+    let volume = interface::open_device(first.image(), 0).unwrap();
     assert_eq!(volume.metadata().label.as_deref(), Some("MKFS"));
     assert_eq!(volume.metadata().guid, Some(*b"0123456789abcdef"));
     assert_eq!(volume.boot().partition_offset, 2048);
@@ -357,24 +435,24 @@ fn the_same_options_give_the_same_bytes() {
 #[test]
 fn labels_follow_sections_7_3_and_7_7_3() {
     for label in ["", "ÉTÉ", "eleven-char", "😀😀😀😀😀"] {
-        let device = Memory::new(4 * MIB);
+        let device = Sparse::new(4 * MIB);
         let options = FormatOptions {
             label: Some(label.into()),
             ..options(512)
         };
         let layout = mkfs::format(&device, &options).unwrap();
-        let volume = interface::open_device(Image(device.snapshot()), 0).unwrap();
+        let volume = interface::open_device(device.image(), 0).unwrap();
         assert_eq!(volume.metadata().label.as_deref(), Some(label));
-        assert_accepted(Image(device.snapshot()), &layout);
+        assert_accepted(device.image(), &layout);
     }
-    let device = Memory::new(4 * MIB);
+    let device = Sparse::new(4 * MIB);
     let options = FormatOptions {
         label: None,
         ..options(512)
     };
     let layout = mkfs::format(&device, &options).unwrap();
     assert_eq!(mkfs::root_entries(&layout)[0], 0x81);
-    let volume = interface::open_device(Image(device.snapshot()), 0).unwrap();
+    let volume = interface::open_device(device.image(), 0).unwrap();
     assert_eq!(volume.metadata().label, None);
 }
 
@@ -472,7 +550,7 @@ fn refused_layouts_write_nothing() {
         ),
     ];
     for (reason, options, length) in refusals {
-        let device = Memory::new(length);
+        let device = Sparse::new(length);
         let error = mkfs::format(&device, &options).unwrap_err();
         assert!(
             matches!(error, FormatError::Refused(_)),
@@ -480,7 +558,7 @@ fn refused_layouts_write_nothing() {
         );
         assert!(device.events.lock().unwrap().is_empty(), "{reason}");
     }
-    let device = Memory::new(8 * MIB);
+    let device = Sparse::new(8 * MIB);
     let larger = FormatOptions {
         size_bytes: Some(9 * MIB),
         ..options(512)
@@ -489,7 +567,7 @@ fn refused_layouts_write_nothing() {
         mkfs::format(&device, &larger),
         Err(FormatError::Refused(_))
     ));
-    let mut read_only = Memory::new(8 * MIB);
+    let mut read_only = Sparse::new(8 * MIB);
     read_only.writable = false;
     assert!(matches!(
         mkfs::format(&read_only, &options(512)),
@@ -500,20 +578,19 @@ fn refused_layouts_write_nothing() {
 
 #[test]
 fn a_size_formats_only_the_start_of_the_device() {
-    let device = Memory::new(16 * MIB);
+    let device = Sparse::new(16 * MIB);
     let options = FormatOptions {
         size_bytes: Some(8 * MIB),
         ..options(512)
     };
     let layout = mkfs::format(&device, &options).unwrap();
     assert_eq!(layout.volume_bytes(), 8 * MIB);
-    let bytes = device.snapshot();
-    assert!(bytes[8 * MIB as usize..].iter().all(|&byte| byte == 0));
-    assert_accepted(Image(bytes[..8 * MIB as usize].to_vec()), &layout);
+    assert_zero(&device, 8 * MIB..device.size_bytes());
+    assert_accepted(device.image_of(8 * MIB), &layout);
 }
 
 /// Sparse files of several GiB, through the same file device the CLI and C
-/// ABI use.
+/// ABI use. Only its flush stays in memory: nothing here checks durability.
 #[test]
 fn sparse_files_of_several_gib_are_accepted_and_check_clean() {
     let directory = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -525,7 +602,7 @@ fn sparse_files_of_several_gib_are_accepted_and_check_clean() {
             .unwrap()
             .set_len(length)
             .unwrap();
-        let device = FileDevice::open_rw(&path).unwrap();
+        let device = Sparse::over(FileDevice::open_rw(&path).unwrap());
         let options = FormatOptions {
             number_of_fats: fats,
             ..options(sector)
