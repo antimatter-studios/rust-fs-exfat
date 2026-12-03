@@ -19,7 +19,7 @@ use fs_exfat::salvage::{
 use std::io;
 use std::ops::ControlFlow;
 
-use crate::support;
+use crate::{memory_support, support};
 
 #[path = "salvage_cases/stale_chains.rs"]
 mod stale_chains;
@@ -785,10 +785,14 @@ fn damage_reports_cover_the_root_chain() {
     let source = Bytes(builder.image);
     let mut boot = ExfatSalvage::probe(&source).boot().unwrap().clone();
     boot.sectors_per_cluster_shift = 16;
-    let mut found = Vec::new();
-    ExfatSalvage::from_boot(boot)
-        .report_damage(&source, &mut found)
-        .unwrap();
+    let adapter = ExfatSalvage::from_boot(boot);
+    let (found, peak) = memory_support::peak_heap(|| {
+        let mut found = Vec::new();
+        adapter.report_damage(&source, &mut found).unwrap();
+        found
+    });
+    // Nothing is held for the 288 MiB that lie past the end of the disk.
+    assert!(peak < 1 << 20, "salvage held {peak} bytes");
     let chain: Vec<_> = found
         .iter()
         .filter(|damage| damage.structure.starts_with("root directory"))
@@ -796,6 +800,7 @@ fn damage_reports_cover_the_root_chain() {
         .collect();
     assert_eq!(chain[0], (DamageKind::Malformed, Extent::new(96, 4)));
     assert_eq!(chain[1].0, DamageKind::Unreadable);
+    assert_eq!(chain[1].1.length, 9 * (32 << 20));
 }
 
 #[test]

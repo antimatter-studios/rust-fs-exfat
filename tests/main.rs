@@ -7,6 +7,7 @@ mod cuts;
 mod kinds;
 #[path = "oracle/linux_mkfs.rs"]
 mod linux_mkfs;
+mod memory_support;
 mod scale_support;
 use support as base;
 mod boot;
