@@ -412,11 +412,14 @@ jobs:
       - name: chore fixtures
         id: fixtures
         run: chore fixtures
+      - name: Pack the fixtures as a sparse archive
+        run: bash scripts/sparse-fixtures.sh pack
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: fixtures
-          path: rust-fs-exfat/test-disks/exfat-*
+          path: rust-fs-exfat/tmp/fixtures.tar.gz
           if-no-files-found: error
+          compression-level: 0
           retention-days: 7
       - name: Make the runner's own exfatprogs unusable
         id: poison
@@ -511,11 +514,9 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: fixtures
-          path: rust-fs-exfat/test-disks
-      # The images arrive dense, and most of each is zeros: 1,292 MiB of images
-      # hold 116 MiB of data (CI run 46193140417's artifact).
-      - name: Make the downloaded images sparse, their SHA-256 unchanged
-        run: bash scripts/sparse-fixtures.sh test-disks
+          path: rust-fs-exfat/tmp
+      - name: Unpack and verify the sparse fixtures
+        run: bash scripts/sparse-fixtures.sh unpack
       - name: chore test:images
         id: tier
         run: chore test:images
@@ -599,11 +600,9 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: fixtures
-          path: rust-fs-exfat/test-disks
-      # The images arrive dense, and most of each is zeros: 1,292 MiB of images
-      # hold 116 MiB of data (CI run 46193140417's artifact).
-      - name: Make the downloaded images sparse, their SHA-256 unchanged
-        run: bash scripts/sparse-fixtures.sh test-disks
+          path: rust-fs-exfat/tmp
+      - name: Unpack and verify the sparse fixtures
+        run: bash scripts/sparse-fixtures.sh unpack
       - name: chore test:images
         run: chore test:images
       - name: Keep the tier logs
@@ -678,7 +677,9 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: fixtures
-          path: rust-fs-exfat/test-disks
+          path: rust-fs-exfat/tmp
+      - name: Unpack and verify the sparse fixtures
+        run: bash scripts/sparse-fixtures.sh unpack
       - name: chore test:images
         run: chore test:images
       - name: chore test:oracle-macos
