@@ -233,6 +233,9 @@ build_deleted_s512_c4k() {
         $TOOL data "deleted-$i" $((i * 5000)) "$MNT/gone/deleted-$i.bin"
         $TOOL data "kept-$i" $((i * 5000)) "$MNT/kept/kept-$i.bin"
     done
+    # Salvage checks the deleted payload from the image. Write it back
+    # before unlink can discard dirty pages that the listing read in memory.
+    sync -f "$MNT"
     $TOOL listing "$MNT/gone" "$WORK/$img.deleted.tsv" gone/
     rm "$MNT"/gone/deleted-*.bin
     finish "$img" deleted
