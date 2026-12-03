@@ -1,3 +1,4 @@
+use super::bits::{ClusterBits, Refused, PAGE};
 use crate::boot::{BootRegions, BootSector};
 use crate::check::CheckReport;
 use crate::device::Reader;
@@ -49,16 +50,10 @@ impl Budget {
                 Error::Unsupported("allocation audit directory workspace allocation failed")
             })
     }
+}
 
-    fn bytes(&mut self, length: usize, reason: &'static str) -> Result<Vec<u8>> {
-        self.take(length, reason)?;
-        let mut bytes = Vec::new();
-        bytes
-            .try_reserve_exact(length)
-            .map_err(|_| Error::Unsupported("allocation audit bitmap allocation failed"))?;
-        bytes.resize(length, 0);
-        Ok(bytes)
-    }
+fn refused(_: Refused) -> Error {
+    Error::Unsupported("allocation audit bitmap allocation failed")
 }
 
 struct Fat<'reader, Device: BlockRead> {
@@ -145,25 +140,35 @@ impl Allocation {
 }
 
 struct Ownership {
-    bytes: Vec<u8>,
+    bits: ClusterBits,
     count: u64,
     /// Set while [`Self::claim_if_clean`] walks: claims are checked, not made.
     trial: bool,
 }
 
 impl Ownership {
-    fn claim(&mut self, cluster: u32, boot: &BootSector, bitmap: Option<&[u8]>) -> Result<()> {
+    fn claim(
+        &mut self,
+        cluster: u32,
+        boot: &BootSector,
+        bitmap: Option<&ClusterBits>,
+    ) -> Result<()> {
         boot.cluster_offset(cluster)?;
-        if bitmap.is_some_and(|bytes| !primitives::checked_bitmap_bit(bytes, cluster)) {
+        if bitmap.is_some_and(|bits| !bits.contains(cluster)) {
             return Err(Error::Invalid("stream uses a free cluster"));
         }
         if self.trial {
-            if primitives::checked_bitmap_bit(&self.bytes, cluster) {
+            if self.bits.contains(cluster) {
                 return Err(Error::Invalid("cross-linked allocation or FAT chain cycle"));
             }
             return Ok(());
         }
-        if primitives::claim_bitmap_cluster(&mut self.bytes, cluster).ok_or(Error::Bounds)? {
+        if self
+            .bits
+            .claim(cluster)
+            .map_err(refused)?
+            .ok_or(Error::Bounds)?
+        {
             return Err(Error::Invalid("cross-linked allocation or FAT chain cycle"));
         }
         self.count += 1;
@@ -179,7 +184,7 @@ impl Ownership {
     fn claim_if_clean(
         &mut self,
         fat: &mut Fat<'_, impl BlockRead>,
-        bitmap: &[u8],
+        bitmap: &ClusterBits,
         mut allocation: Allocation,
     ) -> Result<()> {
         self.trial = true;
@@ -195,7 +200,7 @@ impl Ownership {
     fn walk(
         &mut self,
         fat: &mut Fat<'_, impl BlockRead>,
-        bitmap: Option<&[u8]>,
+        bitmap: Option<&ClusterBits>,
         allocation: &mut Allocation,
     ) -> Result<()> {
         let expected = allocation.length.div_ceil(fat.boot.cluster_size());
@@ -328,6 +333,26 @@ fn load(
     Cursor::new(allocation).read(fat, output)
 }
 
+/// Reads a bitmap of `length` bytes, of which only pages that mix used and
+/// free clusters stay in memory.
+fn load_bits(
+    fat: &mut Fat<'_, impl BlockRead>,
+    allocation: Allocation,
+    length: usize,
+) -> Result<ClusterBits> {
+    let mut bits = ClusterBits::with_capacity(length).map_err(refused)?;
+    let mut cursor = Cursor::new(allocation);
+    let mut page = Vec::new();
+    page.try_reserve_exact(PAGE.min(length))
+        .map_err(|_| refused(Refused))?;
+    while bits.len() < length {
+        page.resize(PAGE.min(length - bits.len()), 0);
+        cursor.read(fat, &mut page)?;
+        bits.append(&page).map_err(refused)?;
+    }
+    Ok(bits)
+}
+
 struct Names {
     units: Vec<u16>,
     records: Vec<(u32, u16)>,
@@ -390,11 +415,14 @@ pub(super) fn check_reader<Device: BlockRead>(
         FIXED_BYTES,
         "allocation audit fixed buffers exceed memory budget",
     )?;
+    // Each bitmap is budgeted whole: one whose pages all mix used and free
+    // clusters is held whole.
+    budget.take(
+        bitmap_length,
+        "allocation audit ownership bitmap exceeds memory budget",
+    )?;
     let mut ownership = Ownership {
-        bytes: budget.bytes(
-            bitmap_length,
-            "allocation audit ownership bitmap exceeds memory budget",
-        )?,
+        bits: ClusterBits::zeroed(bitmap_length).map_err(refused)?,
         count: 0,
         trial: false,
     };
@@ -419,12 +447,12 @@ pub(super) fn check_reader<Device: BlockRead>(
         return Err(Error::Invalid("bitmap stream length"));
     }
     ownership.walk(&mut fat, None, &mut bitmap_allocation)?;
-    let mut bitmap = budget.bytes(
+    budget.take(
         bitmap_length,
         "allocation bitmap exceeds allocation audit memory budget",
     )?;
-    load(&mut fat, bitmap_allocation, &mut bitmap)?;
-    if !primitives::bitmap_contains_all(&bitmap, &ownership.bytes) {
+    let bitmap = load_bits(&mut fat, bitmap_allocation, bitmap_length)?;
+    if !bitmap.contains_all(&ownership.bits) {
         return Err(Error::Invalid("system stream uses a free cluster"));
     }
     for (identity, stream) in metadata.bitmaps.iter().enumerate() {
@@ -504,9 +532,9 @@ pub(super) fn check_reader<Device: BlockRead>(
     for secondary in secondaries.drain(..) {
         ownership.claim_if_clean(&mut fat, &bitmap, secondary)?;
     }
-    let allocated_clusters = primitives::bitmap_count(&bitmap, boot.cluster_count);
+    let allocated_clusters = bitmap.count(boot.cluster_count);
     let referenced_clusters = ownership.count;
-    let bad_clusters = unowned_bad_clusters(&mut fat, &bitmap, &ownership.bytes)?;
+    let bad_clusters = unowned_bad_clusters(&mut fat, &bitmap, &ownership.bits)?;
     // The audit's buffers go before the deviation scan takes its own.
     drop((bitmap, ownership, pending, secondaries, upcase));
     Ok(CheckReport {
@@ -538,28 +566,17 @@ pub(super) fn check_reader<Device: BlockRead>(
 /// cluster as bad". Such a cluster is therefore not lost.
 fn unowned_bad_clusters(
     fat: &mut Fat<'_, impl BlockRead>,
-    bitmap: &[u8],
-    owned: &[u8],
+    bitmap: &ClusterBits,
+    owned: &ClusterBits,
 ) -> Result<u64> {
     let mut bad = 0u64;
-    for (index, allocated) in bitmap.iter().enumerate() {
-        let mut unowned = allocated & !owned.get(index).copied().unwrap_or(0);
-        while unowned != 0 {
-            let bit = unowned.trailing_zeros();
-            unowned &= unowned - 1;
-            let Some(cluster) = u32::try_from(index * 8)
-                .ok()
-                .and_then(|offset| offset.checked_add(bit + primitives::FIRST_CLUSTER))
-            else {
-                break;
-            };
-            if cluster - primitives::FIRST_CLUSTER >= fat.boot.cluster_count {
-                break;
-            }
-            if matches!(fat.entry(cluster)?.kind, FatValue::Bad) {
-                bad += 1;
-            }
+    bitmap.each_unowned(owned, |cluster| {
+        if cluster - primitives::FIRST_CLUSTER < fat.boot.cluster_count
+            && matches!(fat.entry(cluster)?.kind, FatValue::Bad)
+        {
+            bad += 1;
         }
-    }
+        Ok::<(), Error>(())
+    })?;
     Ok(bad)
 }

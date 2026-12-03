@@ -1,6 +1,9 @@
 #[path = "check_audit.rs"]
 mod audit;
 
+#[path = "check_bits.rs"]
+mod bits;
+
 #[path = "check_deviations.rs"]
 mod deviations;
 

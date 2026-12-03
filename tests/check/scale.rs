@@ -1,5 +1,7 @@
 use crate::scale_support as support;
 
+use crate::interface_support::base;
+use crate::memory_support::{peak_heap, refuse_allocation};
 use fs_core::{BlockRead, FileDevice};
 use std::os::unix::fs::FileExt;
 use support::{clean, Image, MAX_CLUSTERS, OLD_CAP};
@@ -82,10 +84,53 @@ fn more_than_a_million_entries_and_a_large_root_are_fully_audited() {
 
 #[test]
 fn the_format_maximum_and_512_mib_bitmap_fit_the_default_audit_budget() {
+    the_audit_holds_memory_for_used_clusters_not_for_every_cluster();
+    a_refused_page_is_an_error_and_never_an_abort();
     let image = Image::sparse(MAX_CLUSTERS, 0);
     let report = clean(image.check());
     assert_eq!(report["allocated_clusters"], image.allocated);
     assert_eq!(report["referenced_clusters"], image.allocated);
+}
+
+/// Two bitmaps of 16 MiB each describe this volume, and almost all of it is
+/// free: the audit and the deviation scan hold a small part of either.
+fn the_audit_holds_memory_for_used_clusters_not_for_every_cluster() {
+    let image = Image::sparse(1 << 27, 0);
+    image.high_file(0, (1 << 27) - 1);
+    let (report, peak) = peak_heap(|| fs_exfat::check::check_device(&image).unwrap());
+    assert!(report.healthy());
+    assert_eq!(report.allocated_clusters, image.allocated + 1);
+    assert!(peak < 4 << 20, "the audit held {peak} bytes");
+}
+
+/// Refuses each page-sized allocation in turn. The audit fails with an error
+/// and the deviation scan skips what it cannot hold; neither aborts.
+fn a_refused_page_is_an_error_and_never_an_abort() {
+    let image = Image::sparse(OLD_CAP + 4096, 0);
+    image.high_file(0, OLD_CAP + 17);
+    // Allocated and owned by nothing, in a page no file uses.
+    image.allocate(OLD_CAP / 2 + 29);
+    let (mut failed, mut skipped) = (0, 0);
+    for nth in 0.. {
+        let (result, refused) =
+            refuse_allocation(64 * 1024, nth, || fs_exfat::check::check_device(&image));
+        match result {
+            Err(error) => {
+                assert!(error.to_string().contains("allocation failed"), "{error}");
+                failed += 1;
+            }
+            Ok(report) if refused => {
+                assert_eq!(report.unreferenced_clusters, 1);
+                assert!(!report.deviations.skipped.is_empty());
+                skipped += 1;
+            }
+            Ok(_) => break,
+        }
+    }
+    assert!(
+        failed >= 3 && skipped >= 2,
+        "{failed} failed, {skipped} skipped"
+    );
 }
 
 #[test]
