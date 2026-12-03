@@ -75,7 +75,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
-          ref: aca8c953082d502b02112744965eeeaabd9b8d3d
+          ref: e033ec9ced4089707fbba0c38d8b19d2d8ae43f0
           persist-credentials: false
           path: rust-fs-core
       - name: C toolchain for the gated runner

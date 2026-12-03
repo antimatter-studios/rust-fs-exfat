@@ -72,9 +72,9 @@ name: ci
 #                 passing.
 #
 # THE OUTPUT BUDGET IS IN THE TASKS, so it is in this workflow too. Each
-# tier writes its full output to tmp/logs/<tier>.log and prints a verdict; a
-# tier that prints more than its measured budget FAILS (exit 65). Nothing
-# extra is needed in this file: every job runs chore tasks.
+# tier writes its full output to tmp/logs/<tier>.log and prints a verdict.
+# A passing tier up to 10% over either budget warns. A passing tier more
+# than 10% over either budget fails (exit 65). Each job runs chore tasks.
 #
 # The logs are uploaded as artifacts (tier-logs-<job>), `if: always()`
 # because the run worth reading is the one that failed -- AND only once the
@@ -87,10 +87,9 @@ name: ci
 # THE LAYOUT. Each job checks this repository out into rust-fs-exfat/ and
 # rust-fs-core into rust-fs-core/ beside it, at chores.yml's FS_CORE_REF,
 # because chores.yml runs rust-fs-core's scripts in place from
-# ../rust-fs-core. That tooling ref's ci-gate accepts the
-# cancelled ordinary-PR condition, its agents-core-check.sh expects
-# agent-core v10, and a passing tier over its output budget only warns; the crate dependency in
-# Cargo.toml is pinned separately. `chore siblings` (#120) replaces that second checkout.
+# ../rust-fs-core. That tooling ref accepts the cancelled ordinary-PR
+# condition and expects agent-core v11. Cargo.toml pins the crate
+# separately. `chore siblings` (#120) updates the local tools checkout.
 # Every `run:` runs in rust-fs-exfat/ (`defaults` below).
 
 on:
@@ -178,7 +177,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
-          ref: aca8c953082d502b02112744965eeeaabd9b8d3d
+          ref: e033ec9ced4089707fbba0c38d8b19d2d8ae43f0
           persist-credentials: false
           path: rust-fs-core
       - name: Plan the profile
@@ -253,7 +252,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
-          ref: aca8c953082d502b02112744965eeeaabd9b8d3d
+          ref: e033ec9ced4089707fbba0c38d8b19d2d8ae43f0
           persist-credentials: false
           path: rust-fs-core
       - name: Stock runner tools
@@ -365,7 +364,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
-          ref: aca8c953082d502b02112744965eeeaabd9b8d3d
+          ref: e033ec9ced4089707fbba0c38d8b19d2d8ae43f0
           persist-credentials: false
           path: rust-fs-core
       - name: C toolchain for the gated runner
@@ -488,7 +487,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
-          ref: aca8c953082d502b02112744965eeeaabd9b8d3d
+          ref: e033ec9ced4089707fbba0c38d8b19d2d8ae43f0
           persist-credentials: false
           path: rust-fs-core
       - name: Stock runner tools
@@ -558,7 +557,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
-          ref: aca8c953082d502b02112744965eeeaabd9b8d3d
+          ref: e033ec9ced4089707fbba0c38d8b19d2d8ae43f0
           persist-credentials: false
           path: rust-fs-core
       - name: Install chore
@@ -643,7 +642,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
-          ref: aca8c953082d502b02112744965eeeaabd9b8d3d
+          ref: e033ec9ced4089707fbba0c38d8b19d2d8ae43f0
           persist-credentials: false
           path: rust-fs-core
       - name: Install chore
@@ -719,7 +718,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
-          ref: aca8c953082d502b02112744965eeeaabd9b8d3d
+          ref: e033ec9ced4089707fbba0c38d8b19d2d8ae43f0
           persist-credentials: false
           path: rust-fs-core
       - name: Stock runner tools
@@ -785,7 +784,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
-          ref: aca8c953082d502b02112744965eeeaabd9b8d3d
+          ref: e033ec9ced4089707fbba0c38d8b19d2d8ae43f0
           persist-credentials: false
           path: rust-fs-core
       - name: Stock runner tools
@@ -897,7 +896,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
-          ref: aca8c953082d502b02112744965eeeaabd9b8d3d
+          ref: e033ec9ced4089707fbba0c38d8b19d2d8ae43f0
           persist-credentials: false
           path: rust-fs-core
       - name: Stock runner tools
@@ -969,7 +968,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
-          ref: aca8c953082d502b02112744965eeeaabd9b8d3d
+          ref: e033ec9ced4089707fbba0c38d8b19d2d8ae43f0
           persist-credentials: false
           path: rust-fs-core
       - name: Stock runner tools
@@ -1070,7 +1069,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
-          ref: aca8c953082d502b02112744965eeeaabd9b8d3d
+          ref: e033ec9ced4089707fbba0c38d8b19d2d8ae43f0
           persist-credentials: false
           path: rust-fs-core
       - name: Stock runner tools

@@ -78,22 +78,19 @@ chore_min_version: 0.19.0
 #
 # QUIET BY DEFAULT, AND THE BUDGET IS A NUMBER. Every tier runs through
 # rust-fs-core's tier.sh: the whole run goes to tmp/logs/<tier>.log, a pass
-# prints one verdict, and a run that prints more than its measured budget
-# fails with exit 65. Each tier's budget and floor are measured; the
-# comments beside them say where, and docs/TESTING.md tabulates them.
+# prints one verdict, and a passing run up to 10% over either budget
+# warns. A passing run more than 10% over either budget exits 65.
+# The comments beside each budget and floor give their measurements.
+# The table in docs/TESTING.md records the same limits.
 
 vars:
   # The sibling pins. One place, read by `chore siblings`. URL as well as
   # ref, as rust-fs-ext4 has them.
   FS_CORE_URL: https://github.com/antimatter-studios/rust-fs-core.git
-  # The tiers and lint run ../rust-fs-core's scripts in place, and every CI
-  # job checks rust-fs-core out at this ref. v0.4.6 accepts ci-ok's
-  # cancelled ordinary-PR condition and expects agent-core v10, so it is
-  # the floor `chore siblings` holds a local sibling to. Cargo.toml's crate dependency
-  # is pinned separately.
-  # The commit, until a release holds it, is rust-fs-core #543's: a passing
-  # tier that prints more than its budget warns instead of failing.
-  FS_CORE_REF: aca8c953082d502b02112744965eeeaabd9b8d3d
+  # This pins the shared tier and lint scripts to rust-fs-core #557, which
+  # introduced the 10% allowance and the agent-core v11 check. The crate
+  # dependency in Cargo.toml is pinned separately.
+  FS_CORE_REF: e033ec9ced4089707fbba0c38d8b19d2d8ae43f0
   LINUX_HARNESS_URL: https://github.com/antimatter-studios/fs-linux-test-harness.git
   # Every consumer uses the shared guest; no host-directory opt-in is needed.
   # v0.7.1 disables guest auto-updates on every boot, defaults builds to one
