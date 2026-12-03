@@ -252,9 +252,7 @@ jobs:
           persist-credentials: false
           path: rust-fs-core
       - name: Stock runner tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends perl build-essential python3-venv ripgrep
+        run: bash scripts/ci-ensure-packages.sh perl build-essential python3-venv ripgrep
       - name: Install chore
         # Pinned (CHORE_VERSION) and checked against the release's checksums.
         run: scripts/ci-install-chore.sh
@@ -339,8 +337,7 @@ jobs:
           persist-credentials: false
           path: rust-fs-exfat
       - name: C toolchain for the gated runner
-        if: runner.environment == 'self-hosted'
-        run: sudo apt-get update && sudo apt-get install -y build-essential
+        run: bash scripts/ci-ensure-packages.sh build-essential
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - name: PyYAML
@@ -408,9 +405,7 @@ jobs:
           persist-credentials: false
           path: rust-fs-core
       - name: Stock runner tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends perl build-essential
+        run: bash scripts/ci-ensure-packages.sh perl build-essential
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
@@ -485,8 +480,7 @@ jobs:
           persist-credentials: false
           path: rust-fs-core
       - name: C toolchain for the gated runner
-        if: runner.environment == 'self-hosted'
-        run: sudo apt-get update && sudo apt-get install -y build-essential
+        run: bash scripts/ci-ensure-packages.sh build-essential
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
@@ -589,8 +583,7 @@ jobs:
           persist-credentials: false
           path: rust-fs-exfat
       - name: C toolchain for the gated runner
-        if: runner.environment == 'self-hosted'
-        run: sudo apt-get update && sudo apt-get install -y build-essential
+        run: bash scripts/ci-ensure-packages.sh build-essential
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - name: PyYAML
@@ -659,11 +652,7 @@ jobs:
           persist-credentials: false
           path: rust-fs-exfat
       - name: C toolchain for the gated runner
-        # Only a self-hosted Linux runner lacks it; the hosted image has it.
-        run: |
-          if [ "$RUNNER_OS" = Linux ] && [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
-            sudo apt-get update && sudo apt-get install -y build-essential
-          fi
+        run: bash scripts/ci-ensure-packages.sh build-essential
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
@@ -679,7 +668,7 @@ jobs:
       - name: Host tools for lint
         run: |
           set -euo pipefail
-          sudo apt-get install -y --no-install-recommends ripgrep >/dev/null
+          bash scripts/ci-ensure-packages.sh ripgrep
           python3 -m venv "$RUNNER_TEMP/python"
           "$RUNNER_TEMP/python/bin/pip" install --quiet PyYAML==6.0.3
           echo "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
@@ -830,9 +819,7 @@ jobs:
           persist-credentials: false
           path: rust-fs-core
       - name: Stock runner tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends perl build-essential
+        run: bash scripts/ci-ensure-packages.sh perl build-essential
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
@@ -896,9 +883,7 @@ jobs:
           persist-credentials: false
           path: rust-fs-core
       - name: Stock runner tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends perl build-essential
+        run: bash scripts/ci-ensure-packages.sh perl build-essential
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
@@ -954,9 +939,7 @@ jobs:
           persist-credentials: false
           path: rust-fs-exfat
       - name: Stock runner tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends perl build-essential
+        run: bash scripts/ci-ensure-packages.sh perl build-essential
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
@@ -1008,9 +991,7 @@ jobs:
           persist-credentials: false
           path: rust-fs-core
       - name: Stock runner tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends perl build-essential pkg-config libssl-dev
+        run: bash scripts/ci-ensure-packages.sh perl build-essential pkg-config libssl-dev
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - name: Install Node
@@ -1080,9 +1061,7 @@ jobs:
           persist-credentials: false
           path: rust-fs-core
       - name: Stock runner tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends perl build-essential
+        run: bash scripts/ci-ensure-packages.sh perl build-essential
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
@@ -1140,15 +1119,9 @@ jobs:
           persist-credentials: false
           path: rust-fs-exfat
       - name: C toolchain for the gated runner
-        # Only a self-hosted Linux runner lacks it; the hosted image has it.
-        run: |
-          if [ "$RUNNER_OS" = Linux ] && [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
-            sudo apt-get update && sudo apt-get install -y build-essential
-          fi
+        run: bash scripts/ci-ensure-packages.sh build-essential
       - name: Stock runner tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends perl ripgrep
+        run: bash scripts/ci-ensure-packages.sh perl ripgrep
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - name: chore check:provenance
@@ -1177,11 +1150,7 @@ jobs:
           persist-credentials: false
           path: rust-fs-exfat
       - name: C toolchain for the gated runner
-        # Only a self-hosted Linux runner lacks it; the hosted image has it.
-        run: |
-          if [ "$RUNNER_OS" = Linux ] && [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
-            sudo apt-get update && sudo apt-get install -y build-essential
-          fi
+        run: bash scripts/ci-ensure-packages.sh build-essential
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
@@ -1189,9 +1158,7 @@ jobs:
           persist-credentials: false
           path: rust-fs-core
       - name: Stock runner tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends perl python3-venv ripgrep
+        run: bash scripts/ci-ensure-packages.sh perl python3-venv ripgrep
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - name: PyYAML
