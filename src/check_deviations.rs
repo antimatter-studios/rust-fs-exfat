@@ -6,11 +6,11 @@
 //! cannot read or hold is skipped and named, and the strict verdict is the
 //! audit's alone.
 
+use super::bits::ClusterBits;
 use super::MAX_AUDIT_MEMORY_BYTES;
 use crate::device::Reader;
 use crate::primitives::{
-    backup_boot_deviations, bitmap_count, bitmap_reserved_byte, boot_region_deviations,
-    checked_bitmap_bit, claim_bitmap_cluster, fat_head_deviations, mandatory_upcase,
+    backup_boot_deviations, boot_region_deviations, fat_head_deviations, mandatory_upcase,
     percent_in_use_deviation, system_allocation_deviations, BootSectorHeader, DeviationReport,
     DirectoryRules, EntryAllocation, FatValue, FatWindow, RawUpcaseTable, RootStreams, Rule,
     UpcaseIssue, VolumeRules, ENTRY_SIZE,
@@ -193,8 +193,47 @@ struct Walk {
 
 /// The active Allocation Bitmap as far as it could be read.
 struct Bitmap {
-    bytes: Vec<u8>,
+    bits: ClusterBits,
     clusters: Vec<u32>,
+}
+
+/// Where a system stream's bytes go as they are read.
+trait Stored: Sized {
+    /// `None` when the machine refuses the memory, here and in `add`.
+    fn reserve(length: usize) -> Option<Self>;
+    fn add(&mut self, bytes: &[u8]) -> Option<()>;
+    fn stored(&self) -> u64;
+}
+
+impl Stored for Vec<u8> {
+    fn reserve(length: usize) -> Option<Self> {
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(length).ok()?;
+        Some(bytes)
+    }
+
+    fn add(&mut self, bytes: &[u8]) -> Option<()> {
+        self.extend_from_slice(bytes);
+        Some(())
+    }
+
+    fn stored(&self) -> u64 {
+        self.len() as u64
+    }
+}
+
+impl Stored for ClusterBits {
+    fn reserve(length: usize) -> Option<Self> {
+        Self::with_capacity(length).ok()
+    }
+
+    fn add(&mut self, bytes: &[u8]) -> Option<()> {
+        self.append(bytes).ok()
+    }
+
+    fn stored(&self) -> u64 {
+        self.len() as u64
+    }
 }
 
 struct Scan<'reader, Device: BlockRead> {
@@ -205,7 +244,7 @@ struct Scan<'reader, Device: BlockRead> {
     memory: usize,
     bitmap: Option<Bitmap>,
     /// Clusters already scanned, so a loop of directories ends.
-    visited: Option<Vec<u8>>,
+    visited: Option<ClusterBits>,
     buffer: Vec<u8>,
 }
 
@@ -223,14 +262,12 @@ impl<Device: BlockRead> Scan<'_, Device> {
             self.out.skip("the root directory past 256 MB");
         }
         let bytes = u64::from(self.geometry.cluster_count).div_ceil(8) as usize;
-        let mut visited = Vec::new();
-        if bytes <= self.memory && visited.try_reserve_exact(bytes).is_ok() {
-            visited.resize(bytes, 0);
-            self.visited = Some(visited);
-            self.memory -= bytes;
-        } else {
-            self.out
-                .skip("subdirectories: the visited-cluster map exceeds the memory budget");
+        match ClusterBits::zeroed(bytes) {
+            Ok(visited) if bytes <= self.memory => {
+                self.visited = Some(visited);
+                self.memory -= bytes;
+            }
+            _ => self.skip_subdirectories(),
         }
         let streams = self.root_streams(&root.clusters);
         let basic = self.geometry.rules(None);
@@ -245,12 +282,19 @@ impl<Device: BlockRead> Scan<'_, Device> {
         self.claim(&root.clusters, "the root directory");
         let rules = self.geometry.rules(upcase.as_deref());
         let mut pending = self.directory(&root.clusters, None, rules, true);
-        if self.visited.is_none() {
-            return;
-        }
-        while let Some(directory) = pending.pop() {
+        // The map can also be lost while it fills; nothing is walked without it.
+        while self.visited.is_some() {
+            let Some(directory) = pending.pop() else {
+                return;
+            };
             pending.extend(self.subdirectory(directory, rules));
         }
+    }
+
+    fn skip_subdirectories(&mut self) {
+        self.visited = None;
+        self.out
+            .skip("subdirectories: the visited-cluster map exceeds the memory budget");
     }
 
     /// Walks an allocation from `first` for at most `limit` clusters,
@@ -390,12 +434,12 @@ impl<Device: BlockRead> Scan<'_, Device> {
 
     /// Reads a system stream of `length` bytes. A chain that ends early is a
     /// `data-length` deviation; the bytes read so far are returned.
-    fn system_stream(
+    fn system_stream<Bytes: Stored>(
         &mut self,
         allocation: &EntryAllocation,
         length: u64,
         owner: &str,
-    ) -> Option<(Vec<u8>, Vec<u32>, bool)> {
+    ) -> Option<(Bytes, Vec<u32>, bool)> {
         let cluster_size = self.geometry.cluster_size;
         let walk = self.walk(
             allocation.first_cluster,
@@ -411,16 +455,15 @@ impl<Device: BlockRead> Scan<'_, Device> {
                     format!("{owner}'s chain holds {held} bytes of DataLength {data_length}")
                 });
         }
-        let mut bytes = Vec::new();
-        bytes.try_reserve_exact(length as usize).ok()?;
+        let mut bytes = Bytes::reserve(length as usize)?;
         for cluster in &walk.clusters {
             if !self.read_cluster(*cluster, owner) {
                 return Some((bytes, walk.clusters, false));
             }
-            let take = (length - bytes.len() as u64).min(cluster_size) as usize;
-            bytes.extend_from_slice(&self.buffer[..take]);
+            let take = (length - bytes.stored()).min(cluster_size) as usize;
+            bytes.add(&self.buffer[..take])?;
         }
-        let complete = bytes.len() as u64 == length;
+        let complete = bytes.stored() == length;
         self.claim(&walk.clusters, owner);
         Some((bytes, walk.clusters, complete))
     }
@@ -446,24 +489,23 @@ impl<Device: BlockRead> Scan<'_, Device> {
                 .skip("the Allocation Bitmap: it exceeds the memory budget");
             return;
         }
-        let Some((bytes, clusters, _)) =
-            self.system_stream(&allocation, length, "the Allocation Bitmap")
+        let Some((bits, clusters, _)) =
+            self.system_stream::<ClusterBits>(&allocation, length, "the Allocation Bitmap")
         else {
             self.out
                 .skip("the Allocation Bitmap: it exceeds the memory budget");
             return;
         };
         self.memory -= length as usize;
-        if let Some(position) = bitmap_reserved_byte(&bytes, self.geometry.cluster_count) {
+        if let Some((position, value)) = bits.reserved_byte(self.geometry.cluster_count) {
             let at = self.stream_offset(&clusters, position as u64);
-            let value = bytes[position];
             self.out.report(Rule::BitmapReserved, at, 1, || {
                 format!("bitmap byte {position} is {value:02X}h past ClusterCount's bits")
             });
         }
-        let whole = bytes.len() as u64 >= needed;
+        let whole = bits.len() as u64 >= needed;
         if whole {
-            let allocated = bitmap_count(&bytes, self.geometry.cluster_count);
+            let allocated = bits.count(self.geometry.cluster_count);
             percent_in_use_deviation(
                 self.geometry.percent_in_use,
                 allocated,
@@ -476,7 +518,7 @@ impl<Device: BlockRead> Scan<'_, Device> {
                 .skip("PercentInUse: the Allocation Bitmap could not be read whole");
         }
         let bitmap_clusters = clusters.clone();
-        self.bitmap = Some(Bitmap { bytes, clusters });
+        self.bitmap = Some(Bitmap { bits, clusters });
         self.claim(&bitmap_clusters, "the Allocation Bitmap");
     }
 
@@ -508,7 +550,7 @@ impl<Device: BlockRead> Scan<'_, Device> {
             return None;
         }
         let Some((bytes, clusters, true)) =
-            self.system_stream(&allocation, length, "the Up-case Table")
+            self.system_stream::<Vec<u8>>(&allocation, length, "the Up-case Table")
         else {
             skip(&mut self.out);
             return None;
@@ -597,13 +639,15 @@ impl<Device: BlockRead> Scan<'_, Device> {
     fn claim(&mut self, clusters: &[u32], owner: &str) {
         for cluster in clusters {
             if let Some(visited) = &mut self.visited {
-                claim_bitmap_cluster(visited, *cluster);
+                if visited.claim(*cluster).is_err() {
+                    self.skip_subdirectories();
+                }
             }
             let Some(bitmap) = &self.bitmap else {
                 continue;
             };
             let index = u64::from(cluster - 2) / 8;
-            if index >= bitmap.bytes.len() as u64 || checked_bitmap_bit(&bitmap.bytes, *cluster) {
+            if index >= bitmap.bits.len() as u64 || bitmap.bits.contains(*cluster) {
                 continue;
             }
             let at = self.stream_offset(&bitmap.clusters, index);
@@ -659,7 +703,7 @@ impl<Device: BlockRead> Scan<'_, Device> {
             .visited
             .as_ref()
             .expect("subdirectories need the visited map");
-        if stream.data_length == 0 || checked_bitmap_bit(visited, stream.first_cluster) {
+        if stream.data_length == 0 || visited.contains(stream.first_cluster) {
             return Vec::new();
         }
         let cluster_size = self.geometry.cluster_size;
@@ -695,7 +739,7 @@ impl<Device: BlockRead> Scan<'_, Device> {
             .expect("subdirectories need the visited map");
         if let Some(shared) = clusters
             .iter()
-            .position(|cluster| checked_bitmap_bit(visited, *cluster))
+            .position(|cluster| visited.contains(*cluster))
         {
             clusters.truncate(shared);
         }
