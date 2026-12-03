@@ -346,3 +346,94 @@ fn a_random_mix_of_creates_and_writes_matches_a_model_after_remount() {
     volume.unmount().unwrap();
     assert_eq!(tree(device.snapshot()), model);
 }
+
+/// A mount with a file `/kept` and `left` clusters free.
+fn nearly_full(layout: &Layout, left: u64) -> (WriteVolume<Memory>, Memory) {
+    let device = Memory::new(format(layout).0);
+    let mut volume = WriteVolume::mount(device.clone()).unwrap();
+    volume.create("/kept").unwrap();
+    volume.pwrite("/kept", 0, &[7; 5000]).unwrap();
+    volume.create("/big").unwrap();
+    let cluster = volume.reader().boot().cluster_size();
+    let room = volume.free_clusters() - left;
+    volume.truncate("/big", room * cluster).unwrap();
+    assert_eq!(volume.free_clusters(), left);
+    (volume, device)
+}
+
+/// What failed for want of room changed nothing: the mount goes on, and closes clean.
+fn goes_on(mut volume: WriteVolume<Memory>, device: &Memory, left: u64) {
+    assert_eq!(volume.free_clusters(), left);
+    assert_eq!(contents(volume.reader(), "/kept"), [7; 5000]);
+    volume.pwrite("/kept", 0, b"still").unwrap();
+    volume.unmount().unwrap();
+    let again = WriteVolume::mount(device.clone()).expect("clean");
+    assert_eq!(&contents(again.reader(), "/kept")[..6], b"still\x07");
+    again.unmount().unwrap();
+    let volume = Volume::open(device.clone()).unwrap();
+    assert!(fs_exfat::check::check(&volume).unwrap().healthy());
+}
+
+#[test]
+fn a_replacement_with_no_room_leaves_the_old_file_whole() {
+    for (shift, left) in [(3, 0), (3, 1), (0, 1), (0, 5)] {
+        let layout = Layout {
+            cluster_shift: shift,
+            bytes: 2 << 20,
+            ..Layout::default()
+        };
+        let (mut volume, device) = nearly_full(&layout, left);
+        let cluster = volume.reader().boot().cluster_size() as usize;
+        let most = 5000usize.div_ceil(cluster) + left as usize;
+        for clusters in [most + 1, most + 40, 1 << 13] {
+            let data = vec![9; (clusters - 1) * cluster + 1];
+            assert!(matches!(
+                volume.write_file("/kept", &data),
+                Err(Error::NoSpace)
+            ));
+        }
+        goes_on(volume, &device, left);
+        // What fits with the old file's own clusters is written.
+        let (mut volume, _) = nearly_full(&layout, left);
+        let data = vec![9; most * cluster];
+        volume.write_file("/kept", &data).unwrap();
+        assert!(contents(volume.reader(), "/kept") == data);
+        assert_eq!(volume.free_clusters(), 0);
+        volume.unmount().unwrap();
+    }
+}
+
+/// Clusters the FAT marks bad are free in the bitmap and take no data.
+#[test]
+fn clusters_marked_bad_are_no_room_and_finding_so_changes_nothing() {
+    let layout = Layout::default();
+    let (volume, device) = nearly_full(&layout, 3);
+    volume.unmount().unwrap();
+    let (_, geometry) = format(&layout);
+    let mut image = device.snapshot();
+    for cluster in 2..geometry.cluster_count + 2 {
+        if !geometry.allocated(&image, 0, cluster) {
+            let at = geometry.fat_offset * geometry.sector + cluster as usize * 4;
+            image[at..at + 4].copy_from_slice(&0xffff_fff7u32.to_le_bytes());
+        }
+    }
+    let device = Memory::new(image);
+    let mut volume = WriteVolume::mount(device.clone()).unwrap();
+    let free = volume.free_clusters();
+    for attempt in 0..4 {
+        let result = match attempt {
+            0 => volume.write_file("/kept", &[9; 3 * 4096]),
+            1 => volume.pwrite("/kept", 8000, &[9; 1000]),
+            2 => volume.truncate("/kept", 9000),
+            _ => volume.write_file("/kept", &[9; 4 * 4096]),
+        };
+        assert!(
+            matches!(result, Err(Error::NoSpace)),
+            "{attempt}: {result:?}"
+        );
+    }
+    assert_eq!(volume.free_clusters(), free);
+    assert_eq!(contents(volume.reader(), "/kept"), [7; 5000]);
+    volume.pwrite("/kept", 0, b"still").unwrap();
+    volume.unmount().unwrap();
+}

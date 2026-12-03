@@ -106,7 +106,8 @@ impl<Device: BlockDevice> WriteVolume<Device> {
     }
 
     /// Makes `path` a file holding exactly `data`, creating it if it is
-    /// missing and replacing its contents if it is a file.
+    /// missing and replacing its contents if it is a file. Contents there is
+    /// no room for are refused, and the old ones stay.
     pub fn write_file(&mut self, path: &str, data: &[u8]) -> Result<()> {
         let now = Timestamp::now()?;
         self.operation(|volume| {
@@ -118,6 +119,11 @@ impl<Device: BlockDevice> WriteVolume<Device> {
                 return volume.write_into(&mut file, 0, data, &now);
             }
             let mut file = volume.open_for_write(target)?;
+            // The old contents go only when the new ones are known to fit.
+            let cluster_size = volume.volume.boot().cluster_size();
+            let needed = u32::try_from((data.len() as u64).div_ceil(cluster_size))
+                .map_err(|_| Error::NoSpace)?;
+            volume.ensure_room(needed, file.allocation.count())?;
             volume.release(&mut file)?;
             volume.write_into(&mut file, 0, data, &now)
         })

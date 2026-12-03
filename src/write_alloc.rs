@@ -299,14 +299,21 @@ impl<Device: BlockDevice> WriteVolume<Device> {
         // The stream's list is loaded first, so the clusters added below
         // can be appended to it.
         self.load_chain(allocation)?;
-        let mut chain = self.chains.remove(allocation.first).expect("loaded above");
         let next = allocation.last.checked_add(1).ok_or(Error::Bounds)?;
+        let in_place = allocation.no_fat_chain && self.run_is_free(next, more)?;
+        // Chosen before anything changes: there may be no room after all.
+        let clusters = if in_place {
+            (next..=allocation.last + more).collect()
+        } else {
+            self.choose_clusters(more, self.wrap(next))?
+        };
+        let mut chain = self.chains.remove(allocation.first).expect("loaded above");
         if allocation.no_fat_chain {
-            if self.run_is_free(next, more)? {
-                for cluster in next..=allocation.last + more {
-                    self.mark(cluster, true)?;
+            if in_place {
+                for cluster in &clusters {
+                    self.mark(*cluster, true)?;
                 }
-                chain.extend(next..=allocation.last + more);
+                chain.extend(clusters);
                 self.chains.insert(allocation.first, chain);
                 allocation.last += more;
                 allocation.count = total;
@@ -319,11 +326,6 @@ impl<Device: BlockDevice> WriteVolume<Device> {
             self.link(&existing)?;
             allocation.no_fat_chain = false;
         }
-        let start = self.wrap(next);
-        let clusters = match self.free_run(more, start)? {
-            Some(first) => (first..first + more).collect(),
-            None => self.free_list(more, start)?,
-        };
         for cluster in &clusters {
             self.mark(*cluster, true)?;
         }
@@ -371,6 +373,27 @@ impl<Device: BlockDevice> WriteVolume<Device> {
             self.chains.insert(allocation.first, clusters);
         }
         Ok(())
+    }
+
+    /// `count` free clusters from `start`, consecutive if there are so many.
+    fn choose_clusters(&self, count: u32, start: u32) -> Result<Vec<u32>> {
+        match self.free_run(count, start)? {
+            Some(first) => Ok((first..first + count).collect()),
+            None => self.free_list(count, start),
+        }
+    }
+
+    /// Whether `count` clusters can be had once `freed` more are free, so that
+    /// an operation finds out before it changes anything.
+    pub(crate) fn ensure_room(&self, count: u32, freed: u32) -> Result<()> {
+        if u64::from(count) > self.free_clusters() + u64::from(freed) {
+            return Err(Error::NoSpace);
+        }
+        match count.saturating_sub(freed) {
+            0 => Ok(()),
+            // The free count includes clusters the FAT marks bad.
+            more => self.choose_clusters(more, self.next_free).map(drop),
+        }
     }
 
     fn wrap(&self, cluster: u32) -> u32 {
