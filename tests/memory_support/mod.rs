@@ -1,6 +1,8 @@
 //! The heap bytes one closure holds at its peak, counted for this thread only,
 //! so tests on other threads and the machine's state cannot change the number.
 
+#![allow(dead_code)]
+
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
@@ -12,6 +14,8 @@ static COUNTING: Counting = Counting;
 thread_local! {
     static LIVE: Cell<isize> = const { Cell::new(0) };
     static PEAK: Cell<isize> = const { Cell::new(0) };
+    /// The byte-aligned size to refuse, and how many of it to allow first.
+    static REFUSE: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
 }
 
 fn count(change: isize) {
@@ -21,8 +25,23 @@ fn count(change: isize) {
     });
 }
 
+fn refused(layout: Layout) -> bool {
+    REFUSE
+        .try_with(|refuse| match refuse.get() {
+            Some((size, before)) if layout.size() == size && layout.align() == 1 => {
+                refuse.set(before.checked_sub(1).map(|left| (size, left)));
+                before == 0
+            }
+            _ => false,
+        })
+        .unwrap_or(false)
+}
+
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        if refused(layout) {
+            return std::ptr::null_mut();
+        }
         count(layout.size() as isize);
         unsafe { System.alloc(layout) }
     }
@@ -50,4 +69,16 @@ pub fn peak_heap<Value>(work: impl FnOnce() -> Value) -> (Value, usize) {
     PEAK.set(before);
     let value = work();
     (value, (PEAK.get() - before) as usize)
+}
+
+/// Runs `work` with one of this thread's byte buffers of exactly `size` bytes
+/// refused, after `before` of them, and says whether one was.
+pub fn refuse_allocation<Value>(
+    size: usize,
+    before: usize,
+    work: impl FnOnce() -> Value,
+) -> (Value, bool) {
+    REFUSE.set(Some((size, before)));
+    let value = work();
+    (value, REFUSE.take().is_none())
 }
