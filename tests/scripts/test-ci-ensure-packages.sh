@@ -12,6 +12,8 @@ set -eu
 [[ "$1" == -W && "$2" == '-f=${db:Status-Status}' ]] || exit 99
 echo "query $3" >> "$CALLS"
 case "$3" in
+    build-essential) [[ "${METAPACKAGE_MISSING:-}" != yes ]] || exit 1; printf installed ;;
+    libc6-dev) [[ "${LIBC_DEV_MISSING:-}" != yes ]] || exit 1; printf installed ;;
     absent) exit 1 ;;
     partial) printf unpacked ;;
     *) printf installed ;;
@@ -48,8 +50,12 @@ for runner in github-hosted self-hosted; do
         $'query perl\nquery absent\nquery ripgrep\napt-get update\napt-get install -y --no-install-recommends absent' \
         perl absent ripgrep
 done
+toolchain_queries=$'query build-essential\nquery gcc\nquery g++\nquery make\nquery libc6-dev'
+RUNNER_ENVIRONMENT=github-hosted METAPACKAGE_MISSING=yes check 0 "$toolchain_queries" build-essential
+RUNNER_ENVIRONMENT=self-hosted METAPACKAGE_MISSING=yes LIBC_DEV_MISSING=yes check 0 \
+    "$toolchain_queries"$'\napt-get update\napt-get install -y --no-install-recommends build-essential' build-essential
 check 0 $'query absent\nquery partial\napt-get update\napt-get install -y --no-install-recommends absent partial' \
     absent partial
 UPDATE_RESULT=42 check 42 $'query absent\napt-get update' absent
 INSTALL_RESULT=43 check 43 $'query partial\napt-get update\napt-get install -y --no-install-recommends partial' partial
-echo "ci packages: 7 cases passed"
+echo "ci packages: 9 cases passed"
