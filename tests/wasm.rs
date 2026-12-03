@@ -2,24 +2,47 @@
 //! Node by `chore test:wasm`. std on that target compiles calls such as
 //! `SystemTime::now` that panic when made, so only running the code finds
 //! them. The test opens the sample volume the CLI and interface tests use
-//! (tests/interface_support) from memory, walks every directory, reads every
-//! file, and checks the result against the walk the native build makes of
-//! the same bytes.
+//! (tests/interface_support), walks every directory, reads every file, and
+//! checks the result against the walk the native build makes of the same
+//! bytes.
 //!
 //! The same walk runs as an ordinary test on every other target, so the
-//! expected listing below is checked natively too.
+//! expected listing below is checked natively too. Natively the volume is a
+//! file, as every test volume is. The browser build has no files, so there,
+//! and only there, the volume is built in memory.
 
 mod interface_support;
 
-use fs_core::BlockRead;
 use fs_exfat::interface::open_device;
 
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
+/// The sample volume on disk, and a device reading it.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+fn sample() -> (
+    interface_support::FileVolume,
+    std::sync::Arc<fs_core::FileDevice>,
+) {
+    let volume = interface_support::image();
+    let device = volume.read_only();
+    (volume, device)
+}
+
+/// The sample volume in memory: this target cannot open a file.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+fn sample() -> ((), Memory) {
+    let mut bytes = vec![0; interface_support::base::VOLUME_BYTES as usize];
+    interface_support::build_image(&mut bytes);
+    ((), Memory(bytes))
+}
+
+/// The browser build's volume: it has no files to keep one in.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 struct Memory(Vec<u8>);
 
-impl BlockRead for Memory {
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+impl fs_core::BlockRead for Memory {
     fn read_at(&self, offset: u64, output: &mut [u8]) -> fs_core::Result<()> {
         let start = usize::try_from(offset).map_err(|_| fs_core::Error::Custom("offset".into()))?;
         let data = self
@@ -49,8 +72,8 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 
 /// Every path in the sample volume with its size and content hash, or "dir".
 fn walk() -> Vec<String> {
-    let volume =
-        open_device(Memory(interface_support::image()), 0).expect("the sample volume opens");
+    let (_image, device) = sample();
+    let volume = open_device(device, 0).expect("the sample volume opens");
     let mut out = Vec::new();
     let mut pending = vec![(String::new(), volume.root_directory().expect("root lists"))];
     while let Some((prefix, entries)) = pending.pop() {

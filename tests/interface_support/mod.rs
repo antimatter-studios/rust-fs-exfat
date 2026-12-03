@@ -3,11 +3,29 @@
 #[path = "../support/mod.rs"]
 pub mod base;
 
+pub use base::FileVolume;
+use base::Patch;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-pub fn image() -> Vec<u8> {
-    let mut bytes = base::metadata_volume();
+/// The sample volume the interface tests read, on disk.
+pub fn image() -> FileVolume {
+    let mut volume = FileVolume::new("interface", base::VOLUME_BYTES);
+    build_image(&mut volume);
+    volume
+}
+
+/// The sample volume's structures, written to `data`: a blank volume of
+/// `base::VOLUME_BYTES` on disk, or, where there are no files (the browser
+/// build), a buffer of that length.
+pub fn build_image<T: Patch + ?Sized>(data: &mut T) {
+    base::build_metadata(data);
+    build(data);
+}
+
+/// The sample volume, built in `volume`: the metadata volume's structures
+/// and three entry sets, a file's 1.5 KiB of data and a directory.
+fn build<T: Patch + ?Sized>(volume: &mut T) {
     let mut file = base::file_set("Example.txt", 0x20, 5, 1030, true);
     base::put64(&mut file, 40, 513);
     base::seal_set(&mut file);
@@ -15,16 +33,14 @@ pub fn image() -> Vec<u8> {
     let directory = base::file_set("Sub", 0x10, 8, 512, true);
     let root = 32 * 512 + 96;
     for (index, entry) in [file, empty, directory].iter().enumerate() {
-        bytes[root + index * 96..root + (index + 1) * 96].copy_from_slice(entry);
+        volume.set(root + index * 96, entry);
     }
-    bytes[33 * 512] = 0xff;
-    for (index, value) in bytes[35 * 512..38 * 512].iter_mut().enumerate() {
-        *value = (index % 251) as u8;
-    }
+    base::put8(volume, 33 * 512, 0xff);
+    let data: Vec<u8> = (0..3 * 512).map(|index| (index % 251) as u8).collect();
+    volume.set(35 * 512, &data);
     let child = base::file_set("Child.bin", 0x20, 9, 7, true);
-    bytes[38 * 512..38 * 512 + child.len()].copy_from_slice(&child);
-    bytes[39 * 512..39 * 512 + 7].copy_from_slice(b"nested\n");
-    bytes
+    volume.set(38 * 512, &child);
+    volume.set(39 * 512, b"nested\n");
 }
 
 pub fn expected() -> Vec<u8> {
@@ -33,9 +49,12 @@ pub fn expected() -> Vec<u8> {
         .collect()
 }
 
+/// A directory of the test's own under the repository's `tmp/`, holding the
+/// sample volume, built there, as `image`.
 pub struct Temp {
     pub directory: PathBuf,
     pub image: PathBuf,
+    volume: FileVolume,
 }
 
 impl Temp {
@@ -49,14 +68,15 @@ impl Temp {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         std::fs::create_dir(&directory).unwrap();
-        let image = directory.join("generated.img");
-        std::fs::write(&image, image_bytes()).unwrap();
-        Self { directory, image }
+        let mut volume = FileVolume::in_dir(&directory, "generated", base::VOLUME_BYTES);
+        build_image(&mut volume);
+        let image = volume.path().to_path_buf();
+        Self {
+            directory,
+            image,
+            volume,
+        }
     }
-}
-
-fn image_bytes() -> Vec<u8> {
-    image()
 }
 
 impl Drop for Temp {

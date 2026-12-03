@@ -8,8 +8,8 @@
 #![allow(deprecated)]
 
 use super::secondary_count::vendor_set;
-use super::support::{file_set, metadata_volume, put32, Bytes};
-use super::{named, scan, whole};
+use super::support::{edit8, file_set, fill, metadata_volume, put32, FileVolume, Patch};
+use super::{named, scan, whole, OnDisk};
 use fs_exfat::primitives::ENTRY_SIZE;
 use fs_exfat::salvage::{
     CandidateKind, CandidateState, ExfatSalvage, Extent, Integrity, Parent, SalvageAdapter,
@@ -35,31 +35,33 @@ fn position(cluster: u32) -> usize {
 /// `head` bytes end the root's first cluster and the rest follow in the
 /// continuation clusters. The rest of the first cluster holds unused
 /// entries, so the strict reader reads on to the set.
-fn volume_with(set: &[u8], head: usize, continuation: &[u32]) -> Vec<u8> {
+fn volume_with(set: &[u8], head: usize, continuation: &[u32]) -> FileVolume {
     let mut data = metadata_volume();
     let end = position(ROOT) + CLUSTER;
-    data[position(ROOT) + 3 * ENTRY_SIZE..end - head].fill(1);
+    let start = position(ROOT) + 3 * ENTRY_SIZE;
+    fill(&mut data, start, end - head - start, 1);
     let mut previous = ROOT;
     for &cluster in continuation {
         assert_ne!(cluster, previous + 1);
         put32(&mut data, FAT + previous as usize * 4, cluster);
         let index = (cluster - 2) as usize;
-        data[position(BITMAP) + index / 8] |= 1 << (index % 8);
+        edit8(&mut data, position(BITMAP) + index / 8, |byte| {
+            byte | 1 << (index % 8)
+        });
         previous = cluster;
     }
     put32(&mut data, FAT + previous as usize * 4, 0xffff_ffff);
-    data[end - head..end].copy_from_slice(&set[..head]);
+    data.set(end - head, &set[..head]);
     for (chunk, &cluster) in set[head..].chunks(CLUSTER).zip(continuation) {
-        let start = position(cluster);
-        data[start..start + chunk.len()].copy_from_slice(chunk);
+        data.set(position(cluster), chunk);
     }
     data
 }
 
 /// The strict reader lists the set as the root's only file, so the image is
 /// a well-formed fragmented directory and not damage.
-fn listed_by_the_strict_reader(image: &[u8], name: &str) {
-    let volume = Volume::open(Bytes(image.to_vec())).unwrap();
+fn listed_by_the_strict_reader(image: &FileVolume, name: &str) {
+    let volume = Volume::open(image.read_only()).unwrap();
     let root = volume.root_directory().unwrap();
     let names: Vec<_> = root.iter().map(|entry| entry.name()).collect();
     assert_eq!(names, [name]);
@@ -72,7 +74,7 @@ fn a_set_split_across_distant_root_clusters_is_found_with_its_continuation() {
     let image = volume_with(&set, 2 * ENTRY_SIZE, &[6]);
     listed_by_the_strict_reader(&image, "split.txt");
 
-    let source = Bytes(image);
+    let source = OnDisk::new(image);
     let (adapter, found) = scan(&source);
     let file = named(&found, "split.txt");
     assert_eq!(
@@ -137,7 +139,7 @@ fn a_set_across_several_distant_clusters_is_found_whole() {
     let image = volume_with(&set, head, &[6, 8, 10]);
     listed_by_the_strict_reader(&image, "vendor.bin");
 
-    let source = Bytes(image);
+    let source = OnDisk::new(image);
     let (_, found) = scan(&source);
     let file = named(&found, "vendor.bin");
     assert_eq!(file.integrity, Integrity::Verified);
@@ -164,16 +166,16 @@ fn a_split_set_without_a_fat_link_is_not_invented() {
     let set = file_set("split.txt", 0x20, 7, 600, true);
     let mut image = volume_with(&set, 2 * ENTRY_SIZE, &[6]);
     put32(&mut image, FAT + ROOT as usize * 4, 0xffff_ffff);
-    let source = Bytes(image);
+    let source = OnDisk::new(image);
     let (_, found) = scan(&source);
     assert!(found
         .iter()
         .all(|candidate| candidate.name.as_deref() != Some("split.txt")));
 
     let mut image = volume_with(&set, 2 * ENTRY_SIZE, &[6]);
-    image[..512].fill(0);
-    image[12 * 512..13 * 512].fill(0);
-    let source = Bytes(image);
+    fill(&mut image, 0, 512, 0);
+    fill(&mut image, 12 * 512, 512, 0);
+    let source = OnDisk::new(image);
     let adapter = ExfatSalvage::probe(&source);
     assert!(adapter.boot().is_none());
     let mut found = Vec::new();

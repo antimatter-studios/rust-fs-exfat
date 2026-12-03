@@ -4,10 +4,22 @@ use fs_exfat::{
     boot::{boot_checksum, BootRegions, BootSector},
     device::Reader,
 };
-use support::{put32, put64, seal_boot, volume, Bytes};
+use support::{blank, edit8, put32, put64, put8, seal_boot, volume, FileVolume, Patch};
 
-fn inspect(data: Vec<u8>) -> BootRegions {
-    BootRegions::read(&Reader::new(Bytes(data))).unwrap()
+fn inspect(data: FileVolume) -> BootRegions {
+    BootRegions::read(&Reader::new(data.read_only())).unwrap()
+}
+
+/// The main boot sector, which is all `BootSector::parse` reads.
+fn first_sector(data: &FileVolume) -> Vec<u8> {
+    data.read(0, 512)
+}
+
+/// Seal the backup boot region, the twelve 512-byte sectors after the main one.
+fn seal_backup(data: &mut FileVolume) {
+    let mut region = data.get(12 * 512, 12 * 512);
+    seal_boot(&mut region, 512);
+    data.set(12 * 512, &region);
 }
 
 #[test]
@@ -23,9 +35,9 @@ fn all_sector_sizes_have_two_valid_boot_copies() {
 #[test]
 fn mutable_fields_are_excluded_but_reported() {
     let mut data = volume(9);
-    data[106] = 2;
-    data[107] = 1;
-    data[112] = 65;
+    put8(&mut data, 106, 2);
+    put8(&mut data, 107, 1);
+    put8(&mut data, 112, 65);
     let report = inspect(data);
     assert!(report.strict().is_ok());
     assert_eq!(report.differences.len(), 3);
@@ -38,7 +50,7 @@ fn mutable_fields_are_excluded_but_reported() {
 #[test]
 fn every_checksum_repetition_is_validated() {
     let mut data = volume(9);
-    data[11 * 512 + 128] ^= 1;
+    edit8(&mut data, 11 * 512 + 128, |byte| byte ^ 1);
     let report = inspect(data);
     assert!(!report.main.checksum_valid);
     assert!(report.backup.valid());
@@ -49,7 +61,7 @@ fn every_checksum_repetition_is_validated() {
 fn checksums_cover_extended_oem_and_reserved_sectors() {
     for position in [120, 512 + 15, 9 * 512 + 39, 10 * 512 + 13] {
         let mut data = volume(9);
-        data[position] ^= 1;
+        edit8(&mut data, position, |byte| byte ^ 1);
         assert!(!inspect(data).main.checksum_valid);
     }
 }
@@ -57,7 +69,7 @@ fn checksums_cover_extended_oem_and_reserved_sectors() {
 #[test]
 fn extended_signatures_are_checked_even_with_a_valid_checksum() {
     let mut data = volume(9);
-    data[1023] ^= 1;
+    edit8(&mut data, 1023, |byte| byte ^ 1);
     seal_boot(&mut data, 512);
     let report = inspect(data);
     assert!(report.main.checksum_valid);
@@ -68,8 +80,8 @@ fn extended_signatures_are_checked_even_with_a_valid_checksum() {
 #[test]
 fn valid_but_different_geometry_is_reported_and_refused() {
     let mut data = volume(9);
-    put32(&mut data[12 * 512..], 96, 3);
-    seal_boot(&mut data[12 * 512..], 512);
+    put32(&mut data, 12 * 512 + 96, 3);
+    seal_backup(&mut data);
     let report = inspect(data);
     assert!(report.main.valid() && report.backup.valid());
     assert!(report
@@ -83,7 +95,7 @@ fn valid_but_different_geometry_is_reported_and_refused() {
 fn damaged_main_sector_size_still_reports_backup() {
     for shift in 9..=12 {
         let mut data = volume(shift);
-        data[108] = 0xff;
+        put8(&mut data, 108, 0xff);
         let report = inspect(data);
         assert!(!report.main.valid());
         assert!(report.backup.valid());
@@ -94,7 +106,7 @@ fn damaged_main_sector_size_still_reports_backup() {
 #[test]
 fn plausible_but_wrong_main_sector_size_does_not_hide_the_backup() {
     let mut data = volume(9);
-    data[108] = 10;
+    put8(&mut data, 108, 10);
     let report = inspect(data);
     assert!(!report.main.valid());
     assert!(report.backup.valid(), "backup {:?}", report.backup.sector);
@@ -115,13 +127,13 @@ fn geometry_cannot_escape_device_or_overlap_structures() {
         let mut data = volume(9);
         put32(&mut data, offset, value);
         assert!(
-            BootSector::parse(&data).is_err(),
+            BootSector::parse(&first_sector(&data)).is_err(),
             "offset {offset} value {value}"
         );
     }
     let mut data = volume(9);
     put64(&mut data, 72, u64::MAX);
-    assert!(BootSector::parse(&data).is_err());
+    assert!(BootSector::parse(&first_sector(&data)).is_err());
     let mut data = volume(9);
     put64(&mut data, 72, 8192);
     seal_boot(&mut data, 512);
@@ -136,7 +148,7 @@ fn malformed_and_truncated_inputs_never_panic() {
     for sector in [0, 1, 513, usize::MAX] {
         assert!(boot_checksum(&[], sector).is_err());
     }
-    assert!(BootRegions::read(&Reader::new(Bytes(vec![0; 512]))).is_err());
+    assert!(BootRegions::read(&Reader::new(blank("short", 512).read_only())).is_err());
     for (offset, value) in [
         (0, 0),
         (3, 0),
@@ -150,14 +162,17 @@ fn malformed_and_truncated_inputs_never_panic() {
         (510, 0),
     ] {
         let mut data = volume(9);
-        data[offset] = value;
-        assert!(BootSector::parse(&data).is_err(), "offset {offset}");
+        put8(&mut data, offset, value);
+        assert!(
+            BootSector::parse(&first_sector(&data)).is_err(),
+            "offset {offset}"
+        );
     }
 }
 
 #[test]
 fn cluster_addresses_are_bounded() {
-    let boot = BootSector::parse(&volume(9)).unwrap();
+    let boot = BootSector::parse(&first_sector(&volume(9))).unwrap();
     assert_eq!(boot.cluster_offset(2).unwrap(), 32 * 512);
     assert_eq!(boot.cluster_offset(101).unwrap(), 131 * 512);
     assert!(boot.cluster_offset(1).is_err());
