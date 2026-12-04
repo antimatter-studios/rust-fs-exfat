@@ -142,8 +142,8 @@ else:
 # `<job>-gate`, which asks the runner gate for a class. The gate has the job's
 # `needs` and `if`, and the job reads needs.<job>-gate.outputs.runner.
 classes = {
-    "changes": "linux-x64", "unit": "linux-x64", "fixtures": "linux-x64-kvm",
-    "images": "linux-x64", "test": "linux-x64-kvm", "suite-in-vm": "linux-x64-kvm",
+    "changes": "linux-x64", "unit": "linux-x64", "vm": "linux-x64-kvm",
+    "images": "linux-x64",
     "test-arm64": "linux-arm64", "oracle-macos": "macos-arm64", "package": "linux-x64",
     "semver": "linux-x64", "msrv": "linux-x64", "wasm": "linux-x64", "cli": "linux-x64", "image-safety": "linux-x64",
     "provenance": "linux-x64", "scripts": "linux-x64", "ci-ok": "linux-x64",
@@ -212,7 +212,7 @@ for name in gated:
 # Check the compiler and lint steps outside the stock-tool checks above.
 package_workflows = {**workflows, "release.yml": load(".github/workflows/release.yml")}
 compiler_jobs = {
-    "ci.yml": ("fixtures", "test", "suite-in-vm", "test-arm64", "provenance", "scripts"),
+    "ci.yml": ("vm", "test-arm64", "provenance", "scripts"),
     "fuzz.yml": ("fuzz",),
     "release.yml": ("test", "publish"),
 }
@@ -272,8 +272,8 @@ required = {
     "images": ["test:images"],
     "test-arm64": ["lint", "build", "test:unit", "test:images"],
     "oracle-macos": ["build", "test:unit", "test:images", "test:oracle-macos"],
-    "suite-in-vm": ["siblings", "test:vm"],
-    "test": ["siblings", "tools", "test:oracle", "test:kernel", "test:third"],
+    # One guest for every VM tier: its setup is paid once, not three times.
+    "vm": ["siblings", "tools", "fixtures", "test:oracle", "test:kernel", "test:third", "test:vm"],
     "package": ["test:package"],
     "semver": ["check:semver"],
     "msrv": ["check:msrv"],
@@ -281,7 +281,6 @@ required = {
     "cli": ["cli:install", "test:cli"],
     "provenance": ["check:provenance"],
     "scripts": ["test:scripts"],
-    "fixtures": ["siblings", "tools", "fixtures"],
 }
 for name, tasks in required.items():
     job = jobs.get(name)
@@ -297,6 +296,25 @@ if (jobs.get("oracle-macos-gate", {}).get("steps") or [{}])[0].get("run") != "ru
     problems.append("oracle-macos does not run on macOS, where newfs_exfat and fsck_exfat are")
 if (jobs.get("test-arm64-gate", {}).get("steps") or [{}])[0].get("run") != "runner-gate pick linux-arm64":
     problems.append("test-arm64 does not run on an aarch64 runner")
+
+# The vm job hands its fixtures on before its oracles run, and makes the
+# runner's exfatprogs unusable before any of them, as the fixtures and test
+# jobs did when they were two.
+vm_steps = steps(jobs.get("vm", {}))
+vm_tasks = [chore_tasks(s.get("run")) for s in vm_steps]
+built = next((i for i, ts in enumerate(vm_tasks) if "fixtures" in ts), None)
+handed = next((i for i, s in enumerate(vm_steps) if "upload-artifact" in str(s.get("uses", ""))
+               and (s.get("with") or {}).get("name") == "fixtures"), None)
+poisoned = next((i for i, s in enumerate(vm_steps) if "exfatprogs unusable" in str(s.get("name", ""))), None)
+first_oracle = next((i for i, ts in enumerate(vm_tasks) if "test:oracle" in ts), None)
+if None in (built, handed, poisoned, first_oracle) or not built < handed < first_oracle or not poisoned < first_oracle:
+    problems.append("the vm job must build the fixtures, upload them, and poison the runner's exfatprogs before its oracles")
+for name in ("images", "test-arm64", "oracle-macos"):
+    for job_name in (name, name + "-gate"):
+        needs = jobs.get(job_name, {}).get("needs", [])
+        needs = [needs] if isinstance(needs, str) else needs
+        if "vm" not in needs:
+            problems.append(f"{job_name} must need vm, which builds the fixtures artifact")
 
 unit_runs = [s.get("run") or "" for s in steps(jobs.get("unit", {}))]
 guard = next((i for i, r in enumerate(unit_runs) if "test-disks/*.img" in r and "exit 1" in r), None)
