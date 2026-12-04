@@ -240,7 +240,7 @@ fn mkdir_and_write_change_the_image_and_leave_it_clean() {
 }
 
 /// A volume with `/kept` and 40 clusters free.
-fn nearly_full(scratch: &Scratch) -> (PathBuf, Vec<u8>) {
+fn nearly_full(scratch: &Scratch) -> (PathBuf, image_support::Snapshot) {
     let image = scratch.image();
     let mut volume = fs_exfat::write::open_path(&image, 0).unwrap();
     volume.mkdir("/dir").unwrap();
@@ -250,17 +250,20 @@ fn nearly_full(scratch: &Scratch) -> (PathBuf, Vec<u8>) {
     volume.create("/filler").unwrap();
     volume.truncate("/filler", room * cluster).unwrap();
     volume.unmount().unwrap();
-    let bytes = std::fs::read(&image).unwrap();
-    (image, bytes)
+    let before = image_support::Snapshot::new(&image);
+    (image, before)
 }
 
-fn changes_nothing(image: &Path, before: &[u8], arguments: &[&str], input: &[u8]) {
+fn changes_nothing(
+    image: &Path,
+    before: &image_support::Snapshot,
+    arguments: &[&str],
+    input: &[u8],
+) {
     let output = run(image, arguments, input);
     assert!(!output.status.success(), "{arguments:?}");
-    assert!(
-        std::fs::read(image).unwrap() == before,
-        "{arguments:?} changed the image"
-    );
+    eprintln!("checking that {arguments:?} left the image unchanged");
+    before.assert_unchanged(image);
 }
 
 #[test]
@@ -289,7 +292,7 @@ fn a_write_there_is_no_room_for_changes_nothing() {
             .unwrap()
     };
     assert!(!from(&["write", "/kept"]).status.success());
-    assert!(std::fs::read(&image).unwrap() == before);
+    before.assert_unchanged(&image);
     std::fs::write(&source, &data[..200_000]).unwrap();
     assert_eq!(json(&from(&["write", "/kept"]))["written"], 200_000);
     assert_eq!(run(&image, &["cat", "/kept"], b"").stdout, &data[..200_000]);
@@ -325,14 +328,11 @@ fn an_unreadable_regular_input_keeps_the_old_file() {
         .output()
         .unwrap();
     assert!(!output.status.success());
-    assert!(
-        std::fs::read(&image).unwrap() == before,
-        "the old file changed"
-    );
+    before.assert_unchanged(&image);
 }
 
 fn refuses_before_eof(image: &Path, arguments: &[&str], data: &[u8]) {
-    let before = std::fs::read(image).unwrap();
+    let before = image_support::Snapshot::new(image);
     let mut child = Command::new(env!("CARGO_BIN_EXE_rust-fs-exfat"))
         .arg("fs")
         .arg(image)
@@ -360,7 +360,7 @@ fn refuses_before_eof(image: &Path, arguments: &[&str], data: &[u8]) {
     };
     drop(stdin);
     assert!(!status.success());
-    assert!(std::fs::read(image).unwrap() == before);
+    before.assert_unchanged(image);
 }
 
 #[test]
@@ -490,8 +490,8 @@ fn a_regular_input_makes_no_temporary_file() {
 fn a_dirty_volume_is_refused_before_a_pipe_is_read() {
     let scratch = Scratch::new();
     let image = scratch.image();
-    let mut bytes = std::fs::read(&image).unwrap();
-    bytes[106] |= 2;
-    std::fs::write(&image, &bytes).unwrap();
+    let volume = image_support::Image::open(&image);
+    let flags = volume.byte(106);
+    volume.patch(106, &[flags | 2]);
     refuses_before_eof(&image, &["write", "/new"], b"");
 }
