@@ -1,8 +1,8 @@
 //! Creating files and directories, and writing file data.
 
 use super::dir::{
-    new_set, seal, set_attributes, set_stream, set_time, Dir, Set, Stamp, Target,
-    ATTRIBUTE_ARCHIVE, ATTRIBUTE_DIRECTORY, SETTABLE_ATTRIBUTES,
+    components, file_name, new_set, seal, set_attributes, set_entries, set_stream, set_time, Dir,
+    Set, Stamp, Target, ATTRIBUTE_ARCHIVE, ATTRIBUTE_DIRECTORY, SETTABLE_ATTRIBUTES,
 };
 use super::{Allocation, WriteVolume};
 use crate::directory::DirectoryEntry;
@@ -10,6 +10,7 @@ use crate::timestamp::{Timestamp, Timestamps};
 use crate::{Error, Result};
 use fs_core::BlockDevice;
 
+const ENTRY: usize = 32;
 /// The largest write handed to the device at once.
 const WRITE_CHUNK: usize = 1 << 20;
 
@@ -78,6 +79,45 @@ impl<Device: BlockDevice> WriteVolume<Device> {
         self.operation(|volume| volume.make(path, new, true))
     }
 
+    /// Creates every missing directory of `path`, and returns the paths made.
+    /// One that cannot be made leaves none of them.
+    pub fn mkdir_all(&mut self, path: &str) -> Result<Vec<String>> {
+        self.operation(|volume| {
+            let mut missing = Vec::new();
+            let mut first = None;
+            let mut needed = 0u32;
+            let mut current = String::new();
+            for part in components(path)? {
+                current.push('/');
+                current.push_str(part);
+                if first.is_none() {
+                    let target = volume.resolve(&current)?;
+                    match &target.found {
+                        Some((_, entry)) if entry.is_directory() => continue,
+                        Some(_) => return Err(Error::NotDirectory),
+                        None => first = Some(target),
+                    }
+                }
+                // A directory's own cluster, or for one that holds the next,
+                // as many as that name takes.
+                let entries = set_entries(&file_name(part)?);
+                if !missing.is_empty() {
+                    let cluster_size = volume.volume.boot().cluster_size();
+                    needed += ((entries * ENTRY) as u64).div_ceil(cluster_size) as u32 - 1;
+                }
+                needed += 1;
+                missing.push(current.clone());
+            }
+            if let Some(target) = first {
+                volume.ensure_slots(&target.parent, set_entries(&target.name), needed)?;
+            }
+            for path in &missing {
+                volume.make(path, NewEntry::DIRECTORY, true)?;
+            }
+            Ok(missing)
+        })
+    }
+
     /// Writes `data` into an existing file at `offset`, growing it as
     /// needed. Bytes between the old valid length and `offset` read as
     /// zeros. LastModified and LastAccessed become the current time, and
@@ -112,7 +152,11 @@ impl<Device: BlockDevice> WriteVolume<Device> {
         let now = Timestamp::now()?;
         self.operation(|volume| {
             let target = volume.resolve(path)?;
+            let cluster_size = volume.volume.boot().cluster_size();
+            let needed = u32::try_from((data.len() as u64).div_ceil(cluster_size))
+                .map_err(|_| Error::NoSpace)?;
             if target.found.is_none() {
+                volume.ensure_slots(&target.parent, set_entries(&target.name), needed)?;
                 volume.make_in(target, NewEntry::FILE, false)?;
                 let target = volume.resolve(path)?;
                 let mut file = volume.open_for_write(target)?;
@@ -120,12 +164,38 @@ impl<Device: BlockDevice> WriteVolume<Device> {
             }
             let mut file = volume.open_for_write(target)?;
             // The old contents go only when the new ones are known to fit.
-            let cluster_size = volume.volume.boot().cluster_size();
-            let needed = u32::try_from((data.len() as u64).div_ceil(cluster_size))
-                .map_err(|_| Error::NoSpace)?;
             volume.ensure_room(needed, file.allocation.count())?;
             volume.release(&mut file)?;
             volume.write_into(&mut file, 0, data, &now)
+        })
+    }
+
+    /// Finds out, changing nothing, whether `length` bytes fit in the file at
+    /// `path`: written at `offset` into one that exists, or, with no offset,
+    /// as its whole contents, whether it exists or not. For contents that are
+    /// written in several calls.
+    pub fn check_room(&mut self, path: &str, offset: Option<u64>, length: u64) -> Result<()> {
+        self.operation(|volume| {
+            let target = volume.resolve(path)?;
+            // An empty positioned write requires no clusters at any offset.
+            let end = if length == 0 {
+                0
+            } else {
+                offset
+                    .unwrap_or(0)
+                    .checked_add(length)
+                    .ok_or(Error::Bounds)?
+            };
+            let cluster_size = volume.volume.boot().cluster_size();
+            let needed = u32::try_from(end.div_ceil(cluster_size)).map_err(|_| Error::NoSpace)?;
+            if target.found.is_none() && offset.is_none() {
+                return volume.ensure_slots(&target.parent, set_entries(&target.name), needed);
+            }
+            let count = volume.open_for_write(target)?.allocation.count();
+            match offset {
+                None => volume.ensure_room(needed, count),
+                Some(_) => volume.ensure_room(needed.saturating_sub(count), 0),
+            }
         })
     }
 
@@ -155,6 +225,7 @@ impl<Device: BlockDevice> WriteVolume<Device> {
         }
         let mut raw = new_set(&target.name, hash, attributes, &times)?;
         if directory {
+            self.ensure_slots(&target.parent, raw.len() / ENTRY, 1)?;
             // The new directory's cluster is allocated and holds only
             // end-of-directory entries before its entry set refers to it.
             let allocation = self.allocate_clusters(1, None)?;

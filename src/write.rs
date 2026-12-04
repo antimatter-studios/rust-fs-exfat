@@ -47,6 +47,8 @@
 mod alloc;
 #[path = "write_cache.rs"]
 mod cache;
+#[path = "write_claims.rs"]
+mod claims;
 #[path = "write_dir.rs"]
 mod dir;
 #[path = "write_file.rs"]
@@ -61,6 +63,8 @@ mod rename;
 pub use alloc::Allocation;
 use alloc::ChainCache;
 pub use cache::CacheView;
+#[cfg(feature = "cli")]
+pub(crate) use dir::{components, file_name};
 pub use dir::{ATTRIBUTE_ARCHIVE, SETTABLE_ATTRIBUTES};
 pub use file::NewEntry;
 pub use meta::SetTimes;
@@ -68,13 +72,14 @@ pub use meta::SetTimes;
 use crate::volume::{ReadLimits, Volume};
 use crate::{primitives, Error, Result};
 use cache::Cache;
+use claims::Claims;
 use dir::DirCache;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 use fs_core::FileDevice;
 use fs_core::{BlockDevice, OwnedRwSlice};
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 const VOLUME_DIRTY: u16 = 2;
 const MEDIA_FAILURE: u16 = 4;
@@ -106,6 +111,8 @@ pub struct WriteVolume<Device: BlockDevice> {
     chains: ChainCache,
     /// The directories this mount has read and checked.
     dirs: DirCache,
+    /// What damaged structures claim; found by the first operation.
+    claims: OnceLock<Option<Box<Claims>>>,
 }
 
 impl<Device: BlockDevice> WriteVolume<Device> {
@@ -121,19 +128,9 @@ impl<Device: BlockDevice> WriteVolume<Device> {
             return Err(Error::Device(fs_core::Error::ReadOnly));
         }
         let cache = Arc::new(Cache::new(device));
-        let volume = Volume::open_with_limits(CacheView::new(cache.clone()), limits)?;
+        let mut volume = Volume::open_with_limits(CacheView::new(cache.clone()), limits)?;
         let boot = volume.boot().clone();
-        // Section 3.1.13.2: only an implementation that resolves metadata
-        // inconsistencies may clear a VolumeDirty it found at mount. This one
-        // does not, so it does not write to such a volume at all.
-        if boot.volume_flags & VOLUME_DIRTY != 0 {
-            return Err(Error::Unsupported(
-                "volume is marked dirty; check and repair it before writing",
-            ));
-        }
-        if boot.volume_flags & MEDIA_FAILURE != 0 {
-            return Err(Error::Unsupported("volume reports media failures"));
-        }
+        check_flags(&boot)?;
         cache.set_sector(boot.bytes_per_sector())?;
         let fats = (0..u64::from(boot.number_of_fats))
             .map(|index| {
@@ -142,14 +139,25 @@ impl<Device: BlockDevice> WriteVolume<Device> {
             })
             .collect();
         let mut bitmaps = Vec::new();
-        for stream in volume
-            .metadata()
-            .bitmaps
+        let streams = volume.metadata().bitmaps;
+        let active = usize::from(boot.volume_flags & 1);
+        for (index, stream) in streams
             .iter()
+            .enumerate()
             .take(usize::from(boot.number_of_fats))
         {
             let stream = stream.ok_or(Error::Invalid("missing allocation bitmap"))?;
-            bitmaps.push(volume.cluster_chain(stream.first_cluster)?);
+            let chain = volume.cluster_chain(stream.first_cluster)?;
+            let bytes = chain.len() as u64 * boot.cluster_size();
+            if bytes < u64::from(boot.cluster_count).div_ceil(8) {
+                return Err(Error::Invalid("allocation bitmap chain is short"));
+            }
+            for cluster in &chain {
+                if index != active && !volume.add_system_cluster(*cluster) {
+                    return Err(Error::Invalid("system stream cross-linked"));
+                }
+            }
+            bitmaps.push(chain);
         }
         let allocated = volume.bitmap().allocated_count();
         let mut mounted = Self {
@@ -163,6 +171,7 @@ impl<Device: BlockDevice> WriteVolume<Device> {
             root_changed: false,
             chains: ChainCache::default(),
             dirs: DirCache::default(),
+            claims: OnceLock::new(),
         };
         mounted.write_boot_state(true)?;
         mounted.cache.sync()?;
@@ -239,6 +248,15 @@ impl<Device: BlockDevice> WriteVolume<Device> {
         body: impl FnOnce(&mut Self) -> Result<Value>,
     ) -> Result<Value> {
         self.writable()?;
+        if self
+            .claims
+            .get_or_init(|| self.find_claims().map(Box::new))
+            .is_none()
+        {
+            return Err(Error::Unsupported(
+                "write allocation scan exceeded its work limit",
+            ));
+        }
         let before = self.cache.writes();
         match body(self).and_then(|value| self.commit().map(|()| value)) {
             Ok(value) => Ok(value),
@@ -254,6 +272,10 @@ impl<Device: BlockDevice> WriteVolume<Device> {
                 Err(error)
             }
         }
+    }
+
+    fn claims(&self) -> Option<&Claims> {
+        self.claims.get().and_then(Option::as_deref)
     }
 
     /// Writes everything held so far before anything that follows.
@@ -314,6 +336,22 @@ impl<Device: BlockDevice> Drop for WriteVolume<Device> {
         }
         let _ = self.finish();
     }
+}
+
+/// Whether the volume's flags let it be written.
+pub(crate) fn check_flags(boot: &crate::boot::BootSector) -> Result<()> {
+    // Section 3.1.13.2: only an implementation that resolves metadata
+    // inconsistencies may clear a VolumeDirty it found at mount. This one
+    // does not, so it does not write to such a volume at all.
+    if boot.volume_flags & VOLUME_DIRTY != 0 {
+        return Err(Error::Unsupported(
+            "volume is marked dirty; check and repair it before writing",
+        ));
+    }
+    if boot.volume_flags & MEDIA_FAILURE != 0 {
+        return Err(Error::Unsupported("volume reports media failures"));
+    }
+    Ok(())
 }
 
 /// Mounts the volume at a 512-byte-aligned `offset` within `device` for
