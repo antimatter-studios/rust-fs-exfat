@@ -21,7 +21,7 @@ case "${CANCELLED-false}" in
   *) echo "::error::invalid workflow cancellation state"; exit 1 ;;
 esac
 
-all="changes-gate changes unit-gate unit fixtures-gate fixtures images-gate images test-gate test suite-in-vm-gate suite-in-vm test-arm64-gate test-arm64 oracle-macos-gate oracle-macos package-gate package semver-gate semver msrv-gate msrv wasm-gate wasm cli-gate cli provenance-gate provenance scripts-gate scripts image-safety-gate image-safety"
+all="changes-gate changes unit-gate unit fixtures-gate fixtures images-gate images test-gate test suite-in-vm-gate suite-in-vm test-arm64-gate test-arm64 oracle-macos-gate oracle-macos cli-gate cli checks-gate checks image-safety-gate image-safety"
 full_only=" "
 vm_only=" "
 

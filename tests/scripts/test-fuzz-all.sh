@@ -5,7 +5,8 @@
 set -uo pipefail
 
 fails=0
-ok() { printf 'ok    %s\n' "$1"; }
+passed=0
+ok() { passed=$((passed + 1)); }
 fail() { printf 'FAIL  %s\n' "$1"; fails=$((fails + 1)); }
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -115,5 +116,5 @@ else
     fail "missing corpus: status $status: $output"
 fi
 
-[ "$fails" -eq 0 ] && echo 'test-fuzz-all: all checks passed'
+[ "$fails" -eq 0 ] && echo "test-fuzz-all: all $passed checks passed"
 exit $(( fails > 0 ))
