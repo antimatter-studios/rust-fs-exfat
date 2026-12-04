@@ -4,11 +4,16 @@
 //! file's chain or the size of the directory it changes. Device reads are
 //! counted rather than timed, so the measure is exact on any host.
 
+mod compact_image;
 mod write_support;
 
+use compact_image::CompactImage;
+use fs_core::{BlockDevice, BlockRead};
 use fs_exfat::volume::Volume;
 use fs_exfat::write::WriteVolume;
-use write_support::{format, Layout, Memory};
+use std::io;
+use std::sync::{Arc, Mutex};
+use write_support::{format, format_prefix, Layout, Memory};
 
 const MIB: usize = 1024 * 1024;
 
@@ -19,20 +24,21 @@ fn mounted(layout: &Layout) -> (WriteVolume<Memory>, Memory) {
 }
 
 /// The device reads `step` makes: calls and bytes.
-fn cost(
-    volume: &mut WriteVolume<Memory>,
-    device: &Memory,
-    step: impl FnOnce(&mut WriteVolume<Memory>),
+fn cost<Device: BlockDevice>(
+    volume: &mut WriteVolume<Device>,
+    read_count: impl Fn() -> (u64, u64),
+    step: impl FnOnce(&mut WriteVolume<Device>),
 ) -> (u64, u64) {
-    let before = device.read_count();
+    let before = read_count();
     step(volume);
-    let after = device.read_count();
+    let after = read_count();
     (after.0 - before.0, after.1 - before.1)
 }
 
 #[test]
 fn a_write_reads_no_more_at_the_end_of_a_deep_path() {
     let (mut volume, device) = mounted(&Layout::default());
+    let read_count = || device.read_count();
     volume.mkdir("/shallow").unwrap();
     volume.write_file("/shallow/file", &[1; 4096]).unwrap();
     let mut deep = String::new();
@@ -45,14 +51,56 @@ fn a_write_reads_no_more_at_the_end_of_a_deep_path() {
     for path in ["/shallow/file", deep.as_str()] {
         volume.pwrite(path, 0, &[2; 4096]).unwrap();
     }
-    let shallow = cost(&mut volume, &device, |volume| {
+    let shallow = cost(&mut volume, read_count, |volume| {
         volume.pwrite("/shallow/file", 0, &[3; 4096]).unwrap();
     });
-    let deeper = cost(&mut volume, &device, |volume| {
+    let deeper = cost(&mut volume, read_count, |volume| {
         volume.pwrite(&deep, 0, &[3; 4096]).unwrap();
     });
     assert_eq!(deeper, shallow, "24 directories deeper reads the same");
     volume.unmount().unwrap();
+}
+
+/// Counts successful reads of the compact device with the same 512-byte
+/// transfer contract as the other write-cost tests.
+struct CountedImage {
+    image: CompactImage,
+    reads: Mutex<(u64, u64)>,
+}
+
+impl CountedImage {
+    fn read_count(&self) -> (u64, u64) {
+        *self.reads.lock().unwrap()
+    }
+}
+
+impl BlockRead for CountedImage {
+    fn read_at(&self, offset: u64, output: &mut [u8]) -> fs_core::Result<()> {
+        assert_eq!(offset % 512, 0, "reads are whole sectors");
+        assert_eq!(output.len() % 512, 0, "reads are whole sectors");
+        self.image.read_at(offset, output)?;
+        let mut reads = self.reads.lock().unwrap();
+        reads.0 += 1;
+        reads.1 += output.len() as u64;
+        Ok(())
+    }
+
+    fn size_bytes(&self) -> u64 {
+        self.image.size_bytes()
+    }
+}
+
+impl BlockDevice for CountedImage {
+    fn write_at(&self, offset: u64, input: &[u8]) -> fs_core::Result<()> {
+        if !offset.is_multiple_of(512) || !input.len().is_multiple_of(512) {
+            return Err(io::Error::from(io::ErrorKind::InvalidInput).into());
+        }
+        self.image.write_at(offset, input)
+    }
+
+    fn is_writable(&self) -> bool {
+        self.image.is_writable()
+    }
 }
 
 /// A 256 MiB file written in 1 MiB calls, with a one-cluster file grown
@@ -63,13 +111,20 @@ fn a_256_mib_fat_chained_file_written_in_1_mib_calls_reads_the_same_per_call() {
         bytes: 272 * MIB as u64,
         ..Layout::default()
     };
-    let (mut volume, device) = mounted(&layout);
+    let image = CompactImage::new(layout.bytes);
+    image.write_at(0, &format_prefix(&layout)).unwrap();
+    let device = Arc::new(CountedImage {
+        image,
+        reads: Mutex::default(),
+    });
+    let mut volume = WriteVolume::mount(Arc::clone(&device)).unwrap();
+    let read_count = || device.read_count();
     volume.create("/large.bin").unwrap();
     volume.create("/between.bin").unwrap();
     let chunk = vec![0x5a; MIB];
     let mut calls = Vec::new();
     for index in 0..256 {
-        calls.push(cost(&mut volume, &device, |volume| {
+        calls.push(cost(&mut volume, read_count, |volume| {
             volume
                 .pwrite("/large.bin", (index * MIB) as u64, &chunk)
                 .unwrap();
@@ -96,10 +151,10 @@ fn a_256_mib_fat_chained_file_written_in_1_mib_calls_reads_the_same_per_call() {
         &calls[192..],
         &calls[8..64]
     );
-    let start = cost(&mut volume, &device, |volume| {
+    let start = cost(&mut volume, read_count, |volume| {
         volume.pwrite("/large.bin", 0, &chunk[..4096]).unwrap();
     });
-    let end = cost(&mut volume, &device, |volume| {
+    let end = cost(&mut volume, read_count, |volume| {
         volume
             .pwrite("/large.bin", (256 * MIB - 4096) as u64, &chunk[..4096])
             .unwrap();
@@ -115,10 +170,11 @@ fn a_256_mib_fat_chained_file_written_in_1_mib_calls_reads_the_same_per_call() {
 #[test]
 fn ten_thousand_files_in_one_directory_read_the_same_per_file() {
     let (mut volume, device) = mounted(&Layout::default());
+    let read_count = || device.read_count();
     let mut batches = Vec::new();
     let mut batch = (0, 0);
     for index in 0..10_000 {
-        let step = cost(&mut volume, &device, |volume| {
+        let step = cost(&mut volume, read_count, |volume| {
             volume.create(&format!("/file {index:05}")).unwrap();
         });
         batch.0 += step.0;
