@@ -196,13 +196,38 @@ for name in gated:
             packages.update(("pkg-config", "libssl-dev"))
             if not any("actions/setup-node@" in s.get("uses", "") for s in st):
                 problems.append("wasm must install Node explicitly")
-        if "sudo apt-get update" not in run or not packages <= set(run.split()):
-            problems.append(f"{name} must refresh apt and install {sorted(packages)}")
+        call = run.split()
+        if (call[:2] != ["bash", "scripts/ci-ensure-packages.sh"] or
+                set(call[2:]) != packages or "if" in st[tools]):
+            problems.append(f"{name} must check {sorted(packages)} before refreshing apt")
     if name not in ("provenance", "scripts") and not any(
         "dtolnay/rust-toolchain@" in s.get("uses", "")
         and str(s.get("with", {}).get("toolchain")) == "1.95.0" for s in st
     ):
         problems.append(f"{name} must bootstrap the pinned Rust toolchain explicitly")
+# Check the compiler and lint steps outside the stock-tool checks above.
+package_workflows = {**workflows, "release.yml": load(".github/workflows/release.yml")}
+compiler_jobs = {
+    "ci.yml": ("fixtures", "test", "suite-in-vm", "test-arm64", "provenance", "scripts"),
+    "fuzz.yml": ("fuzz",),
+    "release.yml": ("test", "publish"),
+}
+for filename, doc in package_workflows.items():
+    package_jobs = doc.get("jobs") or {}
+    expected = [(job, "C toolchain for the gated runner", "build-essential")
+                for job in compiler_jobs[filename]]
+    if filename == "ci.yml":
+        expected.append(("test-arm64", "Host tools for lint", "ripgrep"))
+    for job, name, packages in expected:
+        matches = [step for step in steps(package_jobs.get(job, {})) if step.get("name") == name]
+        call = f"bash scripts/ci-ensure-packages.sh {packages}"
+        if len(matches) != 1 or "if" in matches[0] or call not in matches[0].get("run", "").splitlines():
+            problems.append(f"{filename} {job}: {name} must run {call} on all its Linux runners")
+    for job, spec in package_jobs.items():
+        for step in steps(spec):
+            if re.search(r"\bapt(?:-get)?\s+(?:install|update)\b", step.get("run") or ""):
+                problems.append(f"{filename} {job}: package setup must use ci-ensure-packages.sh")
+
 for wf_name, doc in workflows.items():
     for jname, job in (doc.get("jobs") or {}).items():
         for s in steps(job):
