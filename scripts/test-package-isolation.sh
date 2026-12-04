@@ -38,6 +38,12 @@ fn the_test_links_the_edited_library() {
     assert_eq!(fs_exfat::Error::Bounds.to_string(), "$marker");
 }
 TEST
+cat >>"$tree/Cargo.toml" <<'TOML'
+
+[[test]]
+name = "linked_library"
+path = "tests/linked_library.rs"
+TOML
 if (cd "$tree" && cargo test --locked --features cli --test linked_library) >"$sandbox/test.log" 2>&1; then
     ok 'a test built after package verification links the edited library'
 else

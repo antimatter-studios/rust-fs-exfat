@@ -1,7 +1,5 @@
-#[path = "../scale_support/mod.rs"]
-mod support;
+use crate::scale_support as support;
 
-use crate::interface_support::base;
 use fs_core::{BlockRead, FileDevice};
 use std::os::unix::fs::FileExt;
 use support::{clean, Image, MAX_CLUSTERS, OLD_CAP};

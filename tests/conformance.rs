@@ -9,7 +9,7 @@ use fs_exfat::conformance::{self, Damaged, Driver, Evidence};
 use fs_exfat::salvage::{DamageKind, ExfatSalvage, Extent, StaleEnd};
 use fs_exfat::volume::Volume;
 
-mod support;
+use crate::support;
 
 use support::{file_set, metadata_volume, put32, put64, seal_set};
 

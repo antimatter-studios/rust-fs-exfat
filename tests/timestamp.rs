@@ -1,4 +1,4 @@
-mod support;
+use crate::support;
 
 use fs_exfat::timestamp::{Timestamp, Timestamps};
 use support::{file_set, put32};

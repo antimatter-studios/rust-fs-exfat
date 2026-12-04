@@ -12,7 +12,8 @@ fn scratch_image(name: &str) -> PathBuf {
     let scratch = repo().join("tmp");
     std::fs::create_dir_all(&scratch).unwrap();
     let directory = scratch.join(format!(
-        "written-{}-{}",
+        "written-{}-{}-{}",
+        module_path!().replace("::", "-"),
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
@@ -170,11 +171,9 @@ pub fn files_and_directories(target: &Path) {
     assert_eq!(&bytes[300_000..], b"tail");
 }
 
-#[path = "mod.rs"]
-mod synthetic;
+use crate::write_support as synthetic;
 
-#[test]
-fn the_guest_tree_producer_grows_directories_and_fragments_both_geometries() {
+pub fn the_guest_tree_producer_grows_directories_and_fragments_both_geometries() {
     for (sector_shift, cluster_shift) in [(9, 3), (12, 5)] {
         let (bytes, _) = synthetic::format(&synthetic::Layout {
             sector_shift,

@@ -1,6 +1,6 @@
 #[path = "check/deviations.rs"]
 mod deviations;
-mod interface_support;
+use crate::interface_support;
 #[path = "check/scale.rs"]
 mod scale;
 #[path = "check/uninterpreted.rs"]

@@ -1,7 +1,5 @@
-#[path = "../scale_support/mod.rs"]
-mod support;
+use crate::scale_support as support;
 
-use crate::support as base;
 use fs_exfat::volume::{ReadLimits, Volume};
 use fs_exfat::Error;
 use std::os::unix::fs::FileExt;

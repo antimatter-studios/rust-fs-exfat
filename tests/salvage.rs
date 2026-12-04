@@ -19,7 +19,7 @@ use fs_exfat::salvage::{
 use std::io;
 use std::ops::ControlFlow;
 
-mod support;
+use crate::support;
 
 #[path = "salvage_cases/stale_chains.rs"]
 mod stale_chains;

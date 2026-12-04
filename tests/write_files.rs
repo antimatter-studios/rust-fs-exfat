@@ -1,4 +1,4 @@
-mod write_support;
+use crate::write_support;
 
 use fs_core::BlockRead;
 use fs_exfat::directory::DirectoryEntry;

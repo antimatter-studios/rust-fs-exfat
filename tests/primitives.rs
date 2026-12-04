@@ -1,10 +1,5 @@
 use fs_exfat::primitives::{find_sets, Limits, ENTRY_SIZE};
 
-mod support;
-
-#[path = "write_support/mod.rs"]
-mod write_support;
-
 #[path = "primitive_cases/audit_layering.rs"]
 mod audit_layering;
 

@@ -14,10 +14,8 @@
 # harness sets FLTH_GUEST=1, and tests/guest_support runs each guest script
 # in a local shell rather than over SSH.
 #
-# THE TARGETS ARE EVERY tests/*.rs, derived rather than listed, so a test
-# added later is run here with no edit: the library, every top-level test
-# file, and the doctests. tests/oracle/*.rs are the macOS oracle's
-# (`chore test:oracle-macos`, on a Mac host) and are not top-level files.
+# The integration target contains the Linux suites; the fuzz watchdog and
+# wasm runner have separate processes. macOS oracle targets run on a Mac.
 #
 # The toolchain and the build directory live on the guest's own disk
 # (/var/lib, /var/cache), so the first run pays a full build and later runs
@@ -49,10 +47,7 @@ bash ../rust-fs-core/scripts/guest-rust-toolchain.sh
 command -v cargo >/dev/null ||
     { echo "guest-suite.sh: no cargo in the guest after the toolchain install." >&2; exit 1; }
 
-targets=(--lib)
-for file in tests/*.rs; do
-    targets+=(--test "$(basename "$file" .rs)")
-done
+targets=(--lib --test integration --test fuzz_decoders --test wasm)
 
 echo "== in-guest suite: $(uname -srm), $(cargo --version), ${#targets[@]} targets"
 started=$(date +%s)

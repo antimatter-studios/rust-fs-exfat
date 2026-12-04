@@ -313,7 +313,7 @@ with open(sys.argv[2], 'w') as output:
 PY
     detach_receipt
 done
-EXFAT_ORACLE_DIR="$directory" cargo test --locked --features cli,test-support --test macos_boot --test macos_metadata --test macos_directory --test macos_file --test macos_path --test macos_interfaces --test macos_fuzz_seeds -- --nocapture
+EXFAT_ORACLE_DIR="$directory" cargo test --locked --features cli,test-support --test macos_fixtures -- --nocapture
 for sector in 512 4096; do
     image="$directory/reencoded-fixtures-$sector.dmg"
     [ -f "$image" ] && [ ! -L "$image" ]

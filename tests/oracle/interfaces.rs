@@ -1,5 +1,4 @@
-#[path = "../support/image.rs"]
-mod image_support;
+use crate::image_support;
 
 use fs_exfat::capi::*;
 use std::collections::BTreeMap;
