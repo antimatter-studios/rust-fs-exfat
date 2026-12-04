@@ -255,6 +255,11 @@ impl<Device: BlockRead> Volume<Device> {
         self.system_clusters.contains(&cluster)
     }
 
+    /// Adds a cluster to the system clusters, and reports whether it was new.
+    pub(crate) fn add_system_cluster(&mut self, cluster: u32) -> bool {
+        self.system_clusters.insert(cluster)
+    }
+
     /// Reads the root directory again after a writer changed it, and checks
     /// it as strictly as the open did.
     pub(crate) fn reload_root(&mut self) -> Result<()> {

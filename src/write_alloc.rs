@@ -189,6 +189,11 @@ impl<Device: BlockDevice> WriteVolume<Device> {
         Ok(())
     }
 
+    /// Whether the chain cache holds `allocation`'s clusters.
+    pub(crate) fn chain_is_loaded(&self, allocation: &Allocation) -> bool {
+        self.chains.get(allocation).is_some()
+    }
+
     /// The allocation of a FAT-chained stream of `count` clusters from
     /// `first`, if the chain cache holds its list.
     pub(crate) fn cached_chain(&self, first: u32, count: u32) -> Option<Allocation> {
@@ -410,7 +415,15 @@ impl<Device: BlockDevice> WriteVolume<Device> {
     }
 
     fn is_free(&self, cluster: u32) -> Result<bool> {
-        Ok(!self.volume.bitmap().allocated(cluster)? && !self.volume.is_system_cluster(cluster))
+        Ok(!self.volume.bitmap().allocated(cluster)?
+            && !self.volume.is_system_cluster(cluster)
+            && !self.is_lost(cluster))
+    }
+
+    /// Whether a stream holds this cluster though the bitmap calls it free.
+    fn is_lost(&self, cluster: u32) -> bool {
+        let claims = self.claims();
+        claims.is_some_and(|claims| claims.lost(cluster))
     }
 
     /// Whether `count` clusters from `first` are free, inside the heap and

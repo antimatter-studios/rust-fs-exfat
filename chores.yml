@@ -304,9 +304,12 @@ tasks:
     # add the measured 3,783-byte increase to the original 39,300-byte cap.
     # Three more tests (a swapped file, a refused file, and a dangling
     # link) print 3 lines and 273 bytes, giving 640 / 43,356.
+    # tests/write_refused.rs and the refused-change tests (#293) measured
+    # 35 lines and 3,137 bytes over the 577 / 34,491 run on local Linux
+    # (612 / 37,628, 448 tests), giving 675 / 46,493 together.
     # CI runs `chore build` first, so the log holds no cold build.
     cmds:
-      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-skips --refuse-ignored unit unit 640 43356 -- bash -c "cargo test --locked --features cli,test-support --lib --test integration --test fuzz_decoders -- --skip images:: --skip exfatprogs:: --skip kernel:: --skip third:: --skip old_api_compat:: && cargo test --locked --all-features --doc"'
+      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-skips --refuse-ignored unit unit 675 46493 -- bash -c "cargo test --locked --features cli,test-support --lib --test integration --test fuzz_decoders -- --skip images:: --skip exfatprogs:: --skip kernel:: --skip third:: --skip old_api_compat:: && cargo test --locked --all-features --doc"'
       - bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored unit 150
   test:images:
     desc: 'The tests that read the kernel-made fixtures but need no VM: what a host without KVM can still run'

@@ -16,6 +16,8 @@ use crate::timestamp::Timestamp;
 use crate::{Error, Result};
 use fs_core::BlockDevice;
 
+const ENTRY: usize = 32;
+
 fn same_set(first: &Set, second: &Set) -> bool {
     first.dir == second.dir && first.offset == second.offset
 }
@@ -42,6 +44,11 @@ impl<Device: BlockDevice> WriteVolume<Device> {
         }
         let hash = self.volume.upcase().name_hash(&target.name);
         let raw = renamed(&source_set.raw, &target.name, hash);
+        if raw.len() / ENTRY - 1 > usize::from(u8::MAX) {
+            return Err(Error::Unsupported(
+                "more secondary entries than a set holds",
+            ));
+        }
         let mut replaced = None;
         if let Some((target_set, target_entry)) = target.found.take() {
             if same_set(&target_set, &source_set) {
@@ -72,6 +79,16 @@ impl<Device: BlockDevice> WriteVolume<Device> {
             ));
         }
         if let Some((target_set, _, _)) = &mut replaced {
+            // The old name goes only when there is a place for the new one.
+            if raw.len() > target_set.raw.len() {
+                let root_length = self.volume.root.len();
+                self.reserve(&mut target.parent, raw.len())?;
+                if self.volume.root.len() > root_length {
+                    // Make the new root slots durable before removing the
+                    // entry the replacement is taking over.
+                    self.cache.sync()?;
+                }
+            }
             self.unset(target_set)?;
         }
         self.insert(&mut target.parent, raw)?;
