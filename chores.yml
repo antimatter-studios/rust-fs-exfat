@@ -267,9 +267,16 @@ tasks:
     # require 579 / 34,765.
     # CI run 45364114462 passed every test on macOS and printed 577 /
     # 34,491. 39,300 bytes leaves about 14% above that run.
+    # tests/write_refused.rs and two CLI tests add 15 result lines, one
+    # executable banner and its blank lines: local Linux, all 435 tests
+    # passed, warm build, 599 lines / 36,610 bytes. 605 leaves six lines
+    # above that; the byte cap stays.
+    # Thirteen more tests for the same change add 13 result lines: local
+    # Linux, all 448 tests passed, warm build, 612 lines / 37,628 bytes.
+    # 618 keeps the six lines; the byte cap stays.
     # CI runs `chore build` first, so the log holds no cold build.
     cmds:
-      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-skips --refuse-ignored unit unit 580 39300 -- bash -c "cargo test --locked --features cli,test-support --lib --test read_only --test boot --test metadata --test directory --test file --test timestamp --test path --test primitives --test salvage --test conformance --test capi --test check --test cli --test fuzz_decoders --test fixtures --test test_contract --test write --test capi_write --test write_files --test cli_write --test write_remove --test write_rename --test mkfs --test write_cost && cargo test --locked --all-features --doc"'
+      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-skips --refuse-ignored unit unit 618 39300 -- bash -c "cargo test --locked --features cli,test-support --lib --test read_only --test boot --test metadata --test directory --test file --test timestamp --test path --test primitives --test salvage --test conformance --test capi --test check --test cli --test fuzz_decoders --test fixtures --test test_contract --test write --test capi_write --test write_files --test cli_write --test write_remove --test write_rename --test write_refused --test mkfs --test write_cost && cargo test --locked --all-features --doc"'
       - bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored unit 150
   test:images:
     desc: 'The tests that read the kernel-made fixtures but need no VM: what a host without KVM can still run'

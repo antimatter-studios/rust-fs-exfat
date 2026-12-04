@@ -15,8 +15,8 @@ use fs_core::cli::clap::{value_parser, Arg, ArgAction, ArgMatches, Command};
 use fs_core::cli::{self, transfer, CliError, Family, Json, Outcome, Tool};
 use fs_core::{FileDevice, OwnedSlice};
 use std::ffi::OsString;
-use std::io::{Read, Write};
-use std::path::Path;
+use std::io::{Read, Seek, Write};
+use std::path::{Path, PathBuf};
 
 mod mkfs;
 
@@ -242,9 +242,13 @@ fn fs_run(matches: &ArgMatches) -> Result<Outcome, CliError> {
     let path = requested
         .to_str()
         .ok_or_else(|| CliError::usage("exFAT paths must be UTF-8"))?;
+    if verb == "write" {
+        let at = arguments.get_one::<u64>("at").copied();
+        return write_input(image, offset, path, at);
+    }
     if matches!(
         verb,
-        "mkdir" | "write" | "truncate" | "rm" | "rmdir" | "mv" | "touch" | "attributes"
+        "mkdir" | "truncate" | "rm" | "rmdir" | "mv" | "touch" | "attributes"
     ) {
         return write_run(image, offset, verb, path, arguments);
     }
@@ -317,6 +321,127 @@ fn fs_run(matches: &ArgMatches) -> Result<Outcome, CliError> {
     }
 }
 
+fn input_failed(problem: std::io::Error) -> CliError {
+    CliError::failed(format!("standard input: {problem}"))
+}
+
+fn input_shorter() -> CliError {
+    CliError::failed("the input became shorter while it was read")
+}
+
+/// A new directory only this user can enter.
+fn private_directory() -> std::io::Result<PathBuf> {
+    let parent = std::env::temp_dir();
+    #[allow(unused_mut)]
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    (0u64..)
+        .find_map(|index| {
+            let path = parent.join(format!("fs-exfat-input-{}-{index}", std::process::id()));
+            match builder.create(&path) {
+                Err(problem) if problem.kind() == std::io::ErrorKind::AlreadyExists => None,
+                result => Some(result.map(|()| path)),
+            }
+        })
+        .expect("an unused name or an I/O error")
+}
+
+/// Standard input, its length and its first block: itself when it is a file,
+/// and otherwise a bounded copy in a temporary file, since a pipe does not say
+/// how much it holds. Taken before the volume is mounted for writing.
+struct Input {
+    file: std::fs::File,
+    length: u64,
+    first: Vec<u8>,
+    copy: Option<PathBuf>,
+}
+
+impl Input {
+    fn open(limit: u64) -> Result<Self, CliError> {
+        let mut input = match Self::regular().map_err(input_failed)? {
+            Some(input) => input,
+            None => {
+                let mut input = Self::temporary().map_err(input_failed)?;
+                let mut source = std::io::stdin().lock().take(limit.saturating_add(1));
+                input.length = std::io::copy(&mut source, &mut input.file).map_err(input_failed)?;
+                input.file.rewind().map_err(input_failed)?;
+                input
+            }
+        };
+        if input.length > limit {
+            return Err(error(Error::NoSpace));
+        }
+        let mut first = vec![0; input.length.min(transfer::CHUNK as u64) as usize];
+        let count = input.file.read(&mut first).map_err(input_failed)?;
+        first.truncate(count);
+        if count == 0 && input.length != 0 {
+            return Err(input_shorter());
+        }
+        input.first = first;
+        Ok(input)
+    }
+
+    /// Standard input when it is a regular file, which is not copied.
+    fn regular() -> std::io::Result<Option<Self>> {
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsFd;
+            let mut file = std::fs::File::from(std::io::stdin().as_fd().try_clone_to_owned()?);
+            let metadata = file.metadata()?;
+            if metadata.is_file() {
+                let length = metadata.len().saturating_sub(file.stream_position()?);
+                return Ok(Some(Self {
+                    file,
+                    length,
+                    first: Vec::new(),
+                    copy: None,
+                }));
+            }
+        }
+        Ok(None)
+    }
+
+    /// An empty file in a private directory.
+    fn temporary() -> std::io::Result<Self> {
+        let directory = private_directory()?;
+        let file = match std::fs::File::create_new(directory.join("copy")) {
+            Ok(file) => file,
+            Err(problem) => {
+                let _ = std::fs::remove_dir(&directory);
+                return Err(problem);
+            }
+        };
+        let mut input = Self {
+            file,
+            length: 0,
+            first: Vec::new(),
+            copy: Some(directory),
+        };
+        // Where an open file can lose its name, it loses it now.
+        if input.remove_copy() {
+            input.copy = None;
+        }
+        Ok(input)
+    }
+
+    fn remove_copy(&self) -> bool {
+        self.copy.as_ref().is_none_or(|directory| {
+            let _ = std::fs::remove_file(directory.join("copy"));
+            std::fs::remove_dir(directory).is_ok()
+        })
+    }
+}
+
+impl Drop for Input {
+    fn drop(&mut self) {
+        self.remove_copy();
+    }
+}
+
 fn write_run(
     image: &Path,
     offset: u64,
@@ -327,20 +452,11 @@ fn write_run(
     let mut volume = write::open_path(image, offset).map_err(error)?;
     let report = match verb {
         "mkdir" if arguments.get_flag("parents") => {
-            let mut made = Vec::new();
-            let mut current = String::new();
-            for part in path.split('/').filter(|part| !part.is_empty()) {
-                current.push('/');
-                current.push_str(part);
-                match volume.reader().lookup(&current) {
-                    Ok(node) if node.is_directory() => continue,
-                    Ok(_) => return Err(error(Error::NotDirectory)),
-                    Err(Error::NotFound) => {}
-                    Err(problem) => return Err(error(problem)),
-                }
-                volume.mkdir(&current).map_err(error)?;
-                made.push(Json::from(current.as_str()));
-            }
+            let made = match volume.reader().lookup(path) {
+                Ok(node) if node.is_directory() => Vec::new(),
+                _ => volume.mkdir_all(path).map_err(error)?,
+            };
+            let made = made.into_iter().map(Json::from).collect();
             Json::object([("created", Json::Arr(made))])
         }
         "mkdir" => {
@@ -420,37 +536,77 @@ fn write_run(
                 ("attributes", Json::from(value)),
             ])
         }
-        _ => {
-            let start = arguments.get_one::<u64>("at").copied();
-            if start.is_none() {
-                volume.write_file(path, &[]).map_err(error)?;
-            }
-            let mut position = start.unwrap_or(0);
-            let mut buffer = vec![0; transfer::CHUNK];
-            let mut input = std::io::stdin().lock();
-            let mut total = 0u64;
-            loop {
-                let count = input
-                    .read(&mut buffer)
-                    .map_err(|problem| CliError::failed(problem.to_string()))?;
-                if count == 0 {
-                    break;
-                }
-                volume
-                    .pwrite(path, position, &buffer[..count])
-                    .map_err(error)?;
-                position += count as u64;
-                total += count as u64;
-            }
-            if start.is_some() && total == 0 {
-                // An empty write still names a file that must exist.
-                volume.pwrite(path, position, &[]).map_err(error)?;
-            }
-            Json::object([("path", Json::from(path)), ("written", Json::from(total))])
-        }
+        _ => unreachable!("write verb selected by fs_run"),
     };
     volume.unmount().map_err(error)?;
     Ok(Outcome::report(report))
+}
+
+/// The destination must be a file, or a new name below an existing directory.
+fn input_limit(image: &Path, offset: u64, path: &str, start: Option<u64>) -> Result<u64, Error> {
+    let parts = write::components(path)?;
+    let (name, parents) = parts
+        .split_last()
+        .ok_or(Error::Invalid("the root directory has no entry set"))?;
+    write::file_name(name)?;
+    let volume = interface::open_path(image, offset)?;
+    match volume.lookup(&parts.join("/")) {
+        Ok(node) if node.is_directory() => return Err(Error::IsDirectory),
+        Err(Error::NotFound) if start.is_none() => {
+            if !volume.lookup(&parents.join("/"))?.is_directory() {
+                return Err(Error::NotDirectory);
+            }
+        }
+        Err(problem) => return Err(problem),
+        Ok(_) => {}
+    }
+    let boot = volume.boot();
+    write::check_flags(boot)?;
+    let heap = u64::from(boot.cluster_count) * boot.cluster_size();
+    Ok(heap.saturating_sub(start.unwrap_or(0)))
+}
+
+fn write_input(
+    image: &Path,
+    offset: u64,
+    path: &str,
+    start: Option<u64>,
+) -> Result<Outcome, CliError> {
+    let limit = input_limit(image, offset, path, start).map_err(error)?;
+    let mut input = Input::open(limit)?;
+    let mut volume = write::open_path(image, offset).map_err(error)?;
+    volume
+        .check_room(path, start, input.length)
+        .map_err(error)?;
+    if start.is_none() {
+        volume.write_file(path, &[]).map_err(error)?;
+    }
+    let mut position = start.unwrap_or(0);
+    let mut buffer = std::mem::take(&mut input.first);
+    let mut count = buffer.len();
+    buffer.resize(transfer::CHUNK, 0);
+    let mut total = 0u64;
+    while total < input.length {
+        volume
+            .pwrite(path, position, &buffer[..count])
+            .map_err(error)?;
+        position += count as u64;
+        total += count as u64;
+        let want = (input.length - total).min(buffer.len() as u64) as usize;
+        count = input.file.read(&mut buffer[..want]).map_err(input_failed)?;
+        if count == 0 && want != 0 {
+            return Err(input_shorter());
+        }
+    }
+    if start.is_some() && total == 0 {
+        // An empty write still names a file that must exist.
+        volume.pwrite(path, position, &[]).map_err(error)?;
+    }
+    volume.unmount().map_err(error)?;
+    Ok(Outcome::report(Json::object([
+        ("path", Json::from(path)),
+        ("written", Json::from(total)),
+    ])))
 }
 
 fn time_arg(name: &'static str) -> Arg {
@@ -597,4 +753,18 @@ fn fsck_run(matches: &ArgMatches) -> Result<Outcome, CliError> {
         ("deviations", deviations_json(&report.deviations)),
     ]))
     .with_code(if healthy { 0 } else { 4 }))
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn the_input_copy_is_private() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut input = Input::temporary().unwrap();
+    assert!(input.copy.is_none(), "the copy kept its name");
+    input.file.write_all(b"x").unwrap();
+    let directory = private_directory().unwrap();
+    let mode = std::fs::metadata(&directory).unwrap().permissions().mode();
+    std::fs::remove_dir(&directory).unwrap();
+    assert_eq!(mode & 0o077, 0);
 }
