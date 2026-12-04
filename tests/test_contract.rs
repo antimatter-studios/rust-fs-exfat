@@ -198,10 +198,11 @@ fn no_test_announces_a_skip() {
 fn every_linux_oracle_test_reaches_the_guest_through_guest_support() {
     let call = ["guest", "("].concat();
     let module = ["mod guest", "_support"].concat();
+    let shared = ["use crate::guest", "_support"].concat();
     for (name, text) in test_sources() {
         if text.contains(&call) && !name.contains('/') {
             assert!(
-                text.contains(&module),
+                text.contains(&module) || text.contains(&shared),
                 "tests/{name} calls a guest helper without tests/guest_support"
             );
         }
@@ -271,4 +272,25 @@ fn the_macos_oracle_tests_name_their_own_task() {
          runs it (test:oracle is exfatprogs in the harness guest):\n  {}",
         problems.join("\n  ")
     );
+}
+
+#[test]
+fn every_top_level_test_file_is_registered() {
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let main = std::fs::read_to_string(tests.join("main.rs")).unwrap();
+    for entry in std::fs::read_dir(&tests).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|extension| extension != "rs") {
+            continue;
+        }
+        let name = path.file_stem().unwrap().to_str().unwrap();
+        if ["main", "fuzz_decoders", "wasm"].contains(&name) {
+            continue;
+        }
+        let declaration = format!("mod {name};");
+        assert!(
+            main.lines().any(|line| line == declaration),
+            "tests/{name}.rs is not registered in tests/main.rs"
+        );
+    }
 }

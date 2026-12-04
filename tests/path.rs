@@ -1,4 +1,4 @@
-mod support;
+use crate::support;
 
 use fs_exfat::metadata::{checksum32, UpcaseTable};
 use fs_exfat::path::Node;

@@ -2,7 +2,7 @@
 //! report. These prove the formatter and the reader agree; the macOS oracle in
 //! `tests/oracle/mkfs.rs` is what proves they agree with anything else.
 
-mod compact_image;
+use crate::compact_image;
 
 use compact_image::CompactImage;
 use fs_core::{BlockDevice, BlockRead, FileDevice, ReadOnlyDevice};

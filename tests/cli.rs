@@ -1,7 +1,6 @@
-mod interface_support;
+use crate::interface_support;
 
-#[path = "support/image.rs"]
-mod image_support;
+use crate::image_support;
 
 use image_support::{Image, Snapshot};
 

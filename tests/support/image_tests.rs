@@ -1,8 +1,7 @@
 use super::image_support::{self as image, Image, Snapshot, CHUNK};
 use std::io::{Read, Seek, SeekFrom, Write};
 
-#[path = "../write_support/cuts.rs"]
-mod cuts;
+use crate::cuts;
 
 #[test]
 fn snapshots_preserve_holes_and_comparisons_name_the_first_byte_and_lengths() {

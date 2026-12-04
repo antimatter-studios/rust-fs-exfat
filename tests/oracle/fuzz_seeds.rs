@@ -3,14 +3,13 @@
 //! `EXFAT_FUZZ_SEEDS_OUT=$PWD/fuzz/corpus chore test:oracle-macos` writes the seeds there.
 
 #[path = "../../fuzz/shared/mod.rs"]
-mod shared;
+pub(crate) mod shared;
 
+use crate::image_support;
 use fs_core::BlockRead;
 use fs_exfat::boot::BootSector;
 use fs_exfat::metadata::SystemStream;
 use fs_exfat::volume::Volume;
-#[path = "../support/image.rs"]
-mod image_support;
 use image_support::Image;
 use std::path::{Path, PathBuf};
 

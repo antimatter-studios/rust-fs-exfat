@@ -1,4 +1,4 @@
-mod support;
+use crate::support;
 
 use fs_exfat::{
     boot::{boot_checksum, BootRegions, BootSector},

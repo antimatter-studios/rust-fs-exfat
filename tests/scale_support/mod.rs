@@ -32,7 +32,8 @@ impl Image {
     pub fn with_cluster_size(clusters: u32, files: u32, cluster_size: u64) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
-            "tmp/fsck-scale-{}-{}",
+            "tmp/fsck-scale-{}-{}-{}",
+            module_path!().replace("::", "-"),
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));

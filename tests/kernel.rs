@@ -15,23 +15,21 @@
 //!
 //! The kernel driver is GPL: it runs in the guest as an oracle, never read.
 
-mod allocation_support;
-#[path = "fixture_support/mod.rs"]
-mod fixture_support;
-#[path = "guest_support/mod.rs"]
-mod guest_support;
-#[path = "support/image.rs"]
-mod image_support;
+use crate::allocation_support;
+use crate::fixture_support;
+use crate::guest_support;
 #[path = "write_support/kernel_kinds.rs"]
 mod kernel_kinds;
-#[path = "write_support/kinds.rs"]
-mod kinds;
-#[path = "oracle/linux_mkfs.rs"]
-mod linux_mkfs;
-#[path = "walk_support/mod.rs"]
-mod walk_support;
-#[path = "write_support/created.rs"]
-mod write_support;
+use crate::kinds;
+use crate::linux_mkfs;
+use crate::walk_support;
+mod write_support {
+    pub use crate::created::files_and_directories;
+    #[test]
+    fn the_guest_tree_producer_grows_directories_and_fragments_both_geometries() {
+        crate::created::the_guest_tree_producer_grows_directories_and_fragments_both_geometries();
+    }
+}
 
 use fixture_support::{
     assert_same, differences, fixture, images, kernel_listing, manifest, salvage, strict_listing,

@@ -1,8 +1,4 @@
-#[path = "../support/mod.rs"]
-mod support;
-
-#[path = "../support/image.rs"]
-mod image_support;
+use crate::image_support;
 
 use fs_exfat::path::Node;
 use fs_exfat::volume::Volume;

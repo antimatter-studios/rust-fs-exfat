@@ -1,4 +1,4 @@
-mod support;
+use crate::support;
 
 use fs_exfat::directory::parse;
 use fs_exfat::volume::Volume;

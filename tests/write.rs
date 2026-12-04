@@ -1,4 +1,4 @@
-mod write_support;
+use crate::write_support;
 
 use fs_exfat::write::{Allocation, WriteVolume};
 use fs_exfat::Error;

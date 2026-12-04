@@ -13,21 +13,19 @@
 //! exfatprogs is GPL: it runs in the guest as an oracle, never linked and
 //! never read (AGENTS.md).
 
-mod allocation_support;
-#[path = "write_support/cuts.rs"]
-mod cuts;
-#[path = "fixture_support/mod.rs"]
-mod fixture_support;
-#[path = "guest_support/mod.rs"]
-mod guest_support;
-#[path = "support/image.rs"]
-mod image_support;
-#[path = "write_support/kinds.rs"]
-mod kinds;
-#[path = "oracle/linux_mkfs.rs"]
-mod linux_mkfs;
-#[path = "write_support/created.rs"]
-mod write_support;
+use crate::allocation_support;
+use crate::cuts;
+use crate::fixture_support;
+use crate::guest_support;
+use crate::kinds;
+use crate::linux_mkfs;
+mod write_support {
+    pub use crate::created::files_and_directories;
+    #[test]
+    fn the_guest_tree_producer_grows_directories_and_fragments_both_geometries() {
+        crate::created::the_guest_tree_producer_grows_directories_and_fragments_both_geometries();
+    }
+}
 
 use fixture_support::{fixture, images, kernel_listing, manifest};
 use fs_exfat::interface::open_path;

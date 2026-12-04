@@ -1,7 +1,6 @@
 #![allow(dead_code)]
 
-#[path = "../support/mod.rs"]
-pub mod base;
+pub use crate::support as base;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};

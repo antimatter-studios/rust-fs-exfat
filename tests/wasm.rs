@@ -10,6 +10,7 @@
 //! expected listing below is checked natively too.
 
 mod interface_support;
+pub mod support;
 
 use fs_core::BlockRead;
 use fs_exfat::interface::open_device;

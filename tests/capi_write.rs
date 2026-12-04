@@ -1,9 +1,8 @@
 //! The writable mounts of the C ABI: by path and through callbacks.
 
-mod write_support;
+use crate::write_support;
 
-#[path = "support/image.rs"]
-mod image_support;
+use crate::image_support;
 
 use fs_exfat::capi::*;
 use std::ffi::{c_int, c_void, CStr, CString};
