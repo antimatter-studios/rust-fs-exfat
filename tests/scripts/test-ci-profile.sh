@@ -190,6 +190,8 @@ for name in gated:
             packages.update(("python3-venv", "ripgrep"))
             if not any("pip\" install --quiet PyYAML==6.0.3" in s.get("run", "") for s in st):
                 problems.append(f"{name} must install PyYAML")
+        if name == "unit":
+            packages.add("time")
         if name == "provenance":
             packages.add("ripgrep")
         if name == "wasm":
