@@ -373,9 +373,10 @@ guest, a Debian 12 VM that `scripts/vm-setup.sh` provisions.
 `chore test` runs everything: on Linux natively (`test:native`), with each
 exfatprogs, kernel and relan/exfat call made in the guest; on a Mac, `test:vm` for
 the Linux tiers, then the macOS oracle and the host-only tiers. CI runs the same
-tasks, one job each: the fixtures are built once on x86_64 KVM and handed on as
-an artifact, `test:images` also runs on aarch64 Linux and macOS runners, and
-`suite-in-vm` keeps the Mac's path working.
+tasks: one `vm` job on x86_64 KVM builds the fixtures, hands them on as an
+artifact and runs every tier that needs the guest, `chore test:vm` included, which
+keeps the Mac's path working; `test:images` also runs on aarch64 Linux and macOS
+runners.
 
 Tests never silently skip: a missing fixture, tool or VM fails, naming the task
 that provides it. Test output is retained in `tmp/logs/`, through rust-fs-core's

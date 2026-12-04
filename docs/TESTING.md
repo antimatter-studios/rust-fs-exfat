@@ -35,11 +35,12 @@ Every job in `.github/workflows/ci.yml` runs chore tasks, so a green local task 
 the same evidence as the job that runs it; the workflow's header names each job's
 tasks, and `ci-ok`, the one required check, fails when any job failed, was cancelled
 or was skipped. `unit` runs `chore test:unit` with no fixture images present, then
-`chore lint`; `fixtures` builds the kernel-made images in the harness VM on x86_64
-KVM and hands them on as an artifact; `images` runs `chore test:images` from that
-artifact; `test` runs `chore test:oracle`, `chore test:kernel` and
-`chore test:third` with every Linux tool in the guest and the runner's own
-exfatprogs made unusable; `suite-in-vm` runs `chore test:vm`; `test-arm64` runs
+`chore lint`; `vm` boots one harness guest on x86_64 KVM and uses it for every VM
+tier: it builds the kernel-made images and hands them on as an artifact, runs
+`chore test:oracle`, `chore test:kernel` and `chore test:third` with every Linux
+tool in the guest and the runner's own exfatprogs made unusable, then
+`chore test:vm`, so the VM setup is paid once per run, not three times;
+`images` runs `chore test:images` from that artifact; `test-arm64` runs
 lint, the unit tier and `chore test:images` on aarch64, which has no KVM;
 `oracle-macos` runs the unit, images and macOS oracle tiers; `package` runs `chore test:package`; `semver`, `msrv` and
 `provenance` run `chore check:semver`, `chore check:msrv` and
