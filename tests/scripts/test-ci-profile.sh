@@ -114,8 +114,12 @@ if not ok:
 else:
     superseded = ("!(cancelled() && github.event_name == 'pull_request' && "
                   "!startsWith(github.event.pull_request.title, 'red:'))")
-    if str(ok.get("if", "")).replace("${{", "").replace("}}", "").strip() != superseded:
-        problems.append("ci-ok does not carry ci-gate's superseded-run condition `if: ${{ %s }}`" % superseded)
+    # Behind the draft switch (tests/scripts/test-ci-draft-switch.sh): false
+    # on a draft pull request, and the superseded-run condition on every
+    # other run.
+    ready = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
+    if str(ok.get("if", "")).strip() != "(%s) && (%s)" % (ready, superseded):
+        problems.append("ci-ok does not carry the draft switch and ci-gate's superseded-run condition `if: (%s) && (%s)`" % (ready, superseded))
     needs = ok.get("needs") or []
     needs = [needs] if isinstance(needs, str) else needs
     others = sorted(j for j in jobs if j != "ci-ok")

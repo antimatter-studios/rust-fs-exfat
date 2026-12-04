@@ -100,6 +100,7 @@ on:
   # one stack, based on the layer below it, not on main; with `branches:
   # [main]` every layer but the bottom one would run nothing.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   # The merge queue's run: main plus the queued pull requests, the run that
   # decides whether they land. The queue reads ci-ok only from a workflow
   # that triggers here.
@@ -147,6 +148,7 @@ env:
 
 jobs:
   changes-gate:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: antimatter-vps-gate
     defaults:
       run:
@@ -159,6 +161,7 @@ jobs:
         run: runner-gate pick linux-x64
 
   changes:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     name: changes (which profile, and does it need the full pipeline?)
     needs: changes-gate
     runs-on: ${{ needs.changes-gate.outputs.runner }}
@@ -224,6 +227,7 @@ jobs:
           echo "code=$code" >> "$GITHUB_OUTPUT"
 
   unit-gate:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: antimatter-vps-gate
     defaults:
       run:
@@ -236,6 +240,7 @@ jobs:
         run: runner-gate pick linux-x64
 
   unit:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     name: unit (no tools, no fixtures)
     needs: unit-gate
     runs-on: ${{ needs.unit-gate.outputs.runner }}
@@ -310,6 +315,7 @@ jobs:
           if-no-files-found: error
 
   fixtures-gate:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: antimatter-vps-gate
     defaults:
       run:
@@ -322,6 +328,7 @@ jobs:
         run: runner-gate pick linux-x64-kvm
 
   fixtures:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     # The harness guest boots on x86_64 KVM; scripts/vm-setup.sh fails
     # unless exfatprogs and the kernel's exfat module are there; and every
     # fixture is formatted by mkfs.exfat and written by the kernel in it.
@@ -791,6 +798,7 @@ jobs:
           if-no-files-found: error
 
   package-gate:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: antimatter-vps-gate
     defaults:
       run:
@@ -803,6 +811,7 @@ jobs:
         run: runner-gate pick linux-x64
 
   package:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     name: package (the crate as published)
     needs: package-gate
     runs-on: ${{ needs.package-gate.outputs.runner }}
@@ -845,6 +854,7 @@ jobs:
           if-no-files-found: error
 
   semver-gate:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: antimatter-vps-gate
     defaults:
       run:
@@ -857,6 +867,7 @@ jobs:
         run: runner-gate pick linux-x64
 
   semver:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     name: semver (public API against its baseline)
     needs: semver-gate
     runs-on: ${{ needs.semver-gate.outputs.runner }}
@@ -917,6 +928,7 @@ jobs:
           if-no-files-found: error
 
   msrv-gate:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: antimatter-vps-gate
     defaults:
       run:
@@ -929,6 +941,7 @@ jobs:
         run: runner-gate pick linux-x64
 
   msrv:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     name: msrv (Cargo.toml rust-version)
     needs: msrv-gate
     runs-on: ${{ needs.msrv-gate.outputs.runner }}
@@ -963,6 +976,7 @@ jobs:
         run: chore check:msrv
 
   wasm-gate:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: antimatter-vps-gate
     defaults:
       run:
@@ -975,6 +989,7 @@ jobs:
         run: runner-gate pick linux-x64
 
   wasm:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     name: wasm32 (browser build, tests under Node)
     needs: wasm-gate
     runs-on: ${{ needs.wasm-gate.outputs.runner }}
@@ -1033,6 +1048,7 @@ jobs:
           if-no-files-found: error
 
   cli-gate:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: antimatter-vps-gate
     defaults:
       run:
@@ -1045,6 +1061,7 @@ jobs:
         run: runner-gate pick linux-x64
 
   cli:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     name: cli (the installed tools, on PATH)
     needs: cli-gate
     runs-on: ${{ needs.cli-gate.outputs.runner }}
@@ -1097,6 +1114,7 @@ jobs:
           if-no-files-found: error
 
   provenance-gate:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: antimatter-vps-gate
     defaults:
       run:
@@ -1109,6 +1127,7 @@ jobs:
         run: runner-gate pick linux-x64
 
   provenance:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     name: provenance (no copyleft exFAT source named)
     needs: provenance-gate
     runs-on: ${{ needs.provenance-gate.outputs.runner }}
@@ -1128,6 +1147,7 @@ jobs:
         run: chore check:provenance
 
   scripts-gate:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: antimatter-vps-gate
     defaults:
       run:
@@ -1140,6 +1160,7 @@ jobs:
         run: runner-gate pick linux-x64
 
   scripts:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     name: scripts (the shell tests)
     needs: scripts-gate
     runs-on: ${{ needs.scripts-gate.outputs.runner }}
@@ -1207,7 +1228,7 @@ jobs:
 
   ci-ok-gate:
     needs: [changes-gate, changes, unit-gate, unit, fixtures-gate, fixtures, images-gate, images, test-gate, test, suite-in-vm-gate, suite-in-vm, test-arm64-gate, test-arm64, oracle-macos-gate, oracle-macos, package-gate, package, semver-gate, semver, msrv-gate, msrv, wasm-gate, wasm, cli-gate, cli, provenance-gate, provenance, scripts-gate, scripts, image-safety-gate, image-safety]
-    if: ${{ !(cancelled() && github.event_name == 'pull_request' && !startsWith(github.event.pull_request.title, 'red:')) }}
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (!(cancelled() && github.event_name == 'pull_request' && !startsWith(github.event.pull_request.title, 'red:')))
     runs-on: antimatter-vps-gate
     defaults:
       run:
@@ -1233,7 +1254,7 @@ jobs:
     # cancelled and the pull request stays blocked. A cancelled red:, push,
     # merge-queue or dispatch run still runs ci-ok, and the step below fails
     # it. tests/scripts/test-red-runs-uncancelled.sh evaluates this per event.
-    if: ${{ !(cancelled() && github.event_name == 'pull_request' && !startsWith(github.event.pull_request.title, 'red:')) }}
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (!(cancelled() && github.event_name == 'pull_request' && !startsWith(github.event.pull_request.title, 'red:')))
     # Every job above. scripts/ci-ok.sh judges the same list, and
     # tests/scripts/test-ci-profile.sh holds the two equal.
     needs: [changes-gate, changes, unit-gate, unit, fixtures-gate, fixtures, images-gate, images, test-gate, test, suite-in-vm-gate, suite-in-vm, test-arm64-gate, test-arm64, oracle-macos-gate, oracle-macos, package-gate, package, semver-gate, semver, msrv-gate, msrv, wasm-gate, wasm, cli-gate, cli, provenance-gate, provenance, scripts-gate, scripts, image-safety-gate, image-safety, ci-ok-gate]

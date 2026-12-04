@@ -226,7 +226,7 @@ tasks:
       - bash ../rust-fs-core/scripts/changelog-check.sh
       - bash ../rust-fs-core/scripts/features-check.sh
       - bash ../rust-fs-core/scripts/family-check.sh
-      - bash ../rust-fs-core/scripts/ci-gate.sh
+      - bash scripts/check-ready-ci-gate.sh
       - bash scripts/check-read-only.sh
       - bash scripts/check-provenance.sh
       - cargo fmt --all --check
@@ -606,7 +606,7 @@ tasks:
   check:ci-gate:
     desc: The one required check stands for every job in ci.yml
     # `lint` runs it too; this is the same check alone.
-    cmds: ['bash ../rust-fs-core/scripts/ci-gate.sh']
+    cmds: ['bash scripts/check-ready-ci-gate.sh']
 
   staticlib:
     cmds:
