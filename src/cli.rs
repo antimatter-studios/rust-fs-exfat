@@ -20,6 +20,9 @@ use std::path::Path;
 
 mod mkfs;
 
+const ATOMIC_WRITE_REFUSAL: &str =
+    "--atomic: exFAT has no journal, so a file cannot be replaced in one step; nothing was written";
+
 pub static FAMILY: Family = Family {
     repo: "rust-fs-exfat",
     crate_name: "rust-fs-exfat",
@@ -105,9 +108,11 @@ fn fs_command() -> Command {
         )
         .subcommand(
             Command::new("write")
-                .about("Create or replace a file with the bytes on stdin, or write them into one at a position")
+                .about("Write bytes from stdin. Plain write creates a file or empties it and writes in place, so a crash can leave it empty or partly written.")
+                .arg(Arg::new("atomic").long("atomic").action(ArgAction::SetTrue).help("Require atomic replacement. exFAT refuses this option because it has no journal (exit 3)."))
                 .arg(Arg::new("at").long("at").value_name("BYTES").value_parser(value_parser!(u64)).help("Write into the existing file starting this many bytes in, truncating nothing"))
-                .arg(path(true)),
+                .arg(path(true))
+                .after_help("`write --at` changes the file in place. A crash or power loss part-way through can leave that range half written: part old bytes, part new. `--atomic` does not apply to it."),
         )
         .subcommand(Command::new("truncate").about("Set a file's length; growing reads as zeros").arg(Arg::new("size").long("size").value_name("BYTES").required(true).value_parser(value_parser!(u64))).arg(path(true)))
         .subcommand(Command::new("rm").about("Remove a file").arg(path(true)))
@@ -138,7 +143,7 @@ fn fs_command() -> Command {
                 .about("Set the volume label (up to 11 characters; empty for none)")
                 .arg(Arg::new("label").value_name("LABEL").required(true).allow_hyphen_values(true)),
         )
-        .after_help("Examples:\n  fs.exfat image.dmg ls /\n  fs.exfat image.dmg stat /file.txt\n  fs.exfat image.dmg cat /file.txt\n  fs.exfat image.dmg export /file.txt output.txt --verify\n  fs.exfat image.dmg mkdir -p /backup/2026\n  fs.exfat image.dmg write /backup/2026/notes.txt < notes.txt\n  printf 'v2' | fs.exfat image.dmg write --at 4096 /data.bin\n  fs.exfat image.dmg truncate --size 0 /data.bin\n  fs.exfat image.dmg rm /data.bin\n  fs.exfat image.dmg rmdir /backup/2026\n  fs.exfat image.dmg mv /notes.txt /backup/notes.txt\n  fs.exfat image.dmg touch --modified 1700000000120 /backup/notes.txt\n  fs.exfat image.dmg attributes --set hidden,read-only /backup/notes.txt\n  fs.exfat image.dmg label BACKUP\n\nls, stat, cat and export open the image read-only. mkdir, write, truncate, rm, rmdir, mv, touch, attributes and label open it for writing: the volume is marked dirty while they run and clean when they finish, and a volume already marked dirty is refused. write without --at creates the file or replaces its contents; with --at the file must exist, and a gap past its end reads back as zeros. mkfs.exfat formats new volumes.")
+        .after_help("Examples:\n  fs.exfat image.dmg ls /\n  fs.exfat image.dmg stat /file.txt\n  fs.exfat image.dmg cat /file.txt\n  fs.exfat image.dmg export /file.txt output.txt --verify\n  fs.exfat image.dmg mkdir -p /backup/2026\n  fs.exfat image.dmg write /backup/2026/notes.txt < notes.txt\n  printf 'v2' | fs.exfat image.dmg write --at 4096 /data.bin\n  fs.exfat image.dmg truncate --size 0 /data.bin\n  fs.exfat image.dmg rm /data.bin\n  fs.exfat image.dmg rmdir /backup/2026\n  fs.exfat image.dmg mv /notes.txt /backup/notes.txt\n  fs.exfat image.dmg touch --modified 1700000000120 /backup/notes.txt\n  fs.exfat image.dmg attributes --set hidden,read-only /backup/notes.txt\n  fs.exfat image.dmg label BACKUP\n\nls, stat, cat and export open the image read-only. mkdir, write, truncate, rm, rmdir, mv, touch, attributes and label open it for writing: the volume is marked dirty while they run and clean when they finish, and a volume already marked dirty is refused. See write --help for crash behavior and the --atomic refusal. With --at the file must exist, and a gap past its end reads back as zeros. mkfs.exfat formats new volumes.")
 }
 
 fn fsck_command() -> Command {
@@ -228,6 +233,9 @@ fn fs_run(matches: &ArgMatches) -> Result<Outcome, CliError> {
     let (verb, arguments) = matches
         .subcommand()
         .ok_or_else(|| CliError::usage("missing verb"))?;
+    if verb == "write" && arguments.get_flag("atomic") {
+        return Err(CliError::refused(ATOMIC_WRITE_REFUSAL));
+    }
     if verb == "label" {
         let label = arguments.get_one::<String>("label").unwrap();
         let mut volume = write::open_path(image, offset).map_err(error)?;
