@@ -245,7 +245,7 @@ jobs:
           persist-credentials: false
           path: rust-fs-core
       - name: Stock runner tools
-        run: bash scripts/ci-ensure-packages.sh perl build-essential python3-venv ripgrep
+        run: bash scripts/ci-ensure-packages.sh perl build-essential python3-venv ripgrep time
       - name: Install chore
         # Pinned (CHORE_VERSION) and checked against the release's checksums.
         run: scripts/ci-install-chore.sh
@@ -282,14 +282,19 @@ jobs:
           fi
       # Everything test:unit links, built first, so the tier's log holds the
       # tests and not a cold build's hundred `Compiling` lines, which its
-      # measured budget does not allow for.
+      # measured budget does not allow for. GNU time and the cgroup report
+      # this phase's memory peak, to compare with the test phase's (#269).
       - name: chore build
-        run: chore build
+        run: bash scripts/ci-unit-memory.sh chore build
       - name: chore test:unit
         id: tier
-        run: chore test:unit
+        env:
+          # The format-maximum bitmap audit alone uses about 1 GiB (#269).
+          # Keep the other cases in its test executable from overlapping it.
+          RUST_TEST_THREADS: 1
+        run: bash scripts/ci-unit-memory.sh chore test:unit
       - name: chore lint
-        run: chore lint
+        run: bash scripts/ci-unit-memory.sh chore lint
       - name: Keep the tier logs
         # A quiet tier writes its detail to tmp/logs/<tier>.log and prints a
         # verdict; without this the detail dies with the runner. Not before
