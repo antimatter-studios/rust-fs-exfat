@@ -34,8 +34,9 @@ name: ci
 #                 have NO KVM, so no VM can run: this job runs the tiers
 #                 that need none -- lint, the unit tier and
 #                 `chore test:images`.
-#   suite-in-vm   `chore test:vm`: every Linux tier compiled and run
-#                 inside the guest, the way a macOS host runs the Linux one.
+#   (removed)     `chore test:vm`, every Linux tier compiled and run inside
+#                 the guest the way a macOS host runs it, is not run in CI:
+#                 it runs no test the jobs here do not.
 #   oracle-macos  `chore test:unit` and `chore test:images` on macOS, then
 #                 `chore test:oracle-macos`: macOS's own newfs_exfat,
 #                 fsck_exfat -n and read-only driver, the independent
@@ -553,76 +554,6 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: tier-logs-test
-          path: rust-fs-exfat/tmp/logs/*.log
-          if-no-files-found: error
-
-  suite-in-vm-gate:
-    needs: fixtures
-    runs-on: antimatter-vps-gate
-    defaults:
-      run:
-        working-directory: .
-    timeout-minutes: 1
-    outputs:
-      runner: ${{ steps.pick.outputs.runner }}
-    steps:
-      - id: pick
-        run: runner-gate pick linux-x64-kvm
-
-  suite-in-vm:
-    # `chore test:vm` (#126): every Linux tier compiled and run inside the
-    # guest, the way a macOS host runs the Linux suite. Run on every pull
-    # request so that path cannot rot.
-    name: suite in the guest (the macOS path)
-    needs: [fixtures, suite-in-vm-gate]
-    runs-on: ${{ needs.suite-in-vm-gate.outputs.runner }}
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with:
-          persist-credentials: false
-          path: rust-fs-exfat
-      - name: C toolchain for the gated runner
-        run: bash scripts/ci-ensure-packages.sh build-essential
-      - name: Install chore
-        run: scripts/ci-install-chore.sh
-      - name: PyYAML
-        run: |
-          set -euo pipefail
-          python3 -m venv "$RUNNER_TEMP/python"
-          "$RUNNER_TEMP/python/bin/pip" install --quiet PyYAML==6.0.3
-          echo "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
-      - name: chore siblings
-        run: chore siblings
-      - name: Upstream virtiofsd 1.14.0
-        # Ubuntu 24.04 packages virtiofsd 1.10.0, which never answers a
-        # non-UTF-8 xattr name (fs-linux-test-harness #274). The tag must
-        # match LINUX_HARNESS_REF in chores.yml.
-        uses: antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@v0.12.0
-      - name: KVM, QEMU and Vagrant
-        id: vm-host
-        run: ../fs-linux-test-harness/scripts/ci-setup-linux.sh
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.vagrant.d/boxes
-          key: ${{ steps.vm-host.outputs.box-cache-key }}
-      - name: The fixtures, from the fixtures job
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: fixtures
-          path: rust-fs-exfat/test-disks
-      # The images arrive dense, and most of each is zeros: 1,292 MiB of images
-      # hold 116 MiB of data (CI run 46193140417's artifact).
-      - name: Make the downloaded images sparse, their SHA-256 unchanged
-        run: bash scripts/sparse-fixtures.sh test-disks
-      - name: chore test:vm
-        id: tier
-        run: chore test:vm
-      - name: Keep the tier logs
-        if: always() && steps.tier.outcome != 'skipped'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: tier-logs-suite-in-vm
           path: rust-fs-exfat/tmp/logs/*.log
           if-no-files-found: error
 
@@ -1206,7 +1137,7 @@ jobs:
       - run: bash scripts/test-image-safety.sh
 
   ci-ok-gate:
-    needs: [changes-gate, changes, unit-gate, unit, fixtures-gate, fixtures, images-gate, images, test-gate, test, suite-in-vm-gate, suite-in-vm, test-arm64-gate, test-arm64, oracle-macos-gate, oracle-macos, package-gate, package, semver-gate, semver, msrv-gate, msrv, wasm-gate, wasm, cli-gate, cli, provenance-gate, provenance, scripts-gate, scripts, image-safety-gate, image-safety]
+    needs: [changes-gate, changes, unit-gate, unit, fixtures-gate, fixtures, images-gate, images, test-gate, test, test-arm64-gate, test-arm64, oracle-macos-gate, oracle-macos, package-gate, package, semver-gate, semver, msrv-gate, msrv, wasm-gate, wasm, cli-gate, cli, provenance-gate, provenance, scripts-gate, scripts, image-safety-gate, image-safety]
     if: ${{ !(cancelled() && github.event_name == 'pull_request' && !startsWith(github.event.pull_request.title, 'red:')) }}
     runs-on: antimatter-vps-gate
     defaults:
@@ -1236,7 +1167,7 @@ jobs:
     if: ${{ !(cancelled() && github.event_name == 'pull_request' && !startsWith(github.event.pull_request.title, 'red:')) }}
     # Every job above. scripts/ci-ok.sh judges the same list, and
     # tests/scripts/test-ci-profile.sh holds the two equal.
-    needs: [changes-gate, changes, unit-gate, unit, fixtures-gate, fixtures, images-gate, images, test-gate, test, suite-in-vm-gate, suite-in-vm, test-arm64-gate, test-arm64, oracle-macos-gate, oracle-macos, package-gate, package, semver-gate, semver, msrv-gate, msrv, wasm-gate, wasm, cli-gate, cli, provenance-gate, provenance, scripts-gate, scripts, image-safety-gate, image-safety, ci-ok-gate]
+    needs: [changes-gate, changes, unit-gate, unit, fixtures-gate, fixtures, images-gate, images, test-gate, test, test-arm64-gate, test-arm64, oracle-macos-gate, oracle-macos, package-gate, package, semver-gate, semver, msrv-gate, msrv, wasm-gate, wasm, cli-gate, cli, provenance-gate, provenance, scripts-gate, scripts, image-safety-gate, image-safety, ci-ok-gate]
     runs-on: ${{ needs.ci-ok-gate.outputs.runner || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:

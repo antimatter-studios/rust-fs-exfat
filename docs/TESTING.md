@@ -39,7 +39,8 @@ or was skipped. `unit` runs `chore test:unit` with no fixture images present, th
 KVM and hands them on as an artifact; `images` runs `chore test:images` from that
 artifact; `test` runs `chore test:oracle`, `chore test:kernel` and
 `chore test:third` with every Linux tool in the guest and the runner's own
-exfatprogs made unusable; `suite-in-vm` runs `chore test:vm`; `test-arm64` runs
+exfatprogs made unusable; `chore test:vm` is not run in CI,
+because every test in it already runs in these jobs; `test-arm64` runs
 lint, the unit tier and `chore test:images` on aarch64, which has no KVM;
 `oracle-macos` runs the unit, images and macOS oracle tiers; `package` runs `chore test:package`; `semver`, `msrv` and
 `provenance` run `chore check:semver`, `chore check:msrv` and

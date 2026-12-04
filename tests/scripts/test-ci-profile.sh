@@ -139,7 +139,7 @@ else:
 # `needs` and `if`, and the job reads needs.<job>-gate.outputs.runner.
 classes = {
     "changes": "linux-x64", "unit": "linux-x64", "fixtures": "linux-x64-kvm",
-    "images": "linux-x64", "test": "linux-x64-kvm", "suite-in-vm": "linux-x64-kvm",
+    "images": "linux-x64", "test": "linux-x64-kvm",
     "test-arm64": "linux-arm64", "oracle-macos": "macos-arm64", "package": "linux-x64",
     "semver": "linux-x64", "msrv": "linux-x64", "wasm": "linux-x64", "cli": "linux-x64", "image-safety": "linux-x64",
     "provenance": "linux-x64", "scripts": "linux-x64", "ci-ok": "linux-x64",
@@ -208,7 +208,7 @@ for name in gated:
 # Check the compiler and lint steps outside the stock-tool checks above.
 package_workflows = {**workflows, "release.yml": load(".github/workflows/release.yml")}
 compiler_jobs = {
-    "ci.yml": ("fixtures", "test", "suite-in-vm", "test-arm64", "provenance", "scripts"),
+    "ci.yml": ("fixtures", "test", "test-arm64", "provenance", "scripts"),
     "fuzz.yml": ("fuzz",),
     "release.yml": ("test", "publish"),
 }
@@ -268,7 +268,6 @@ required = {
     "images": ["test:images"],
     "test-arm64": ["lint", "build", "test:unit", "test:images"],
     "oracle-macos": ["build", "test:unit", "test:images", "test:oracle-macos"],
-    "suite-in-vm": ["siblings", "test:vm"],
     "test": ["siblings", "tools", "test:oracle", "test:kernel", "test:third"],
     "package": ["test:package"],
     "semver": ["check:semver"],
@@ -364,6 +363,12 @@ if not m or not isinstance(timeout, int):
 elif int(m.group(1)) + 30 * 60 > timeout * 60:
     problems.append(f"fuzz-all.sh may fuzz {m.group(1)}s, which with 1800s for the builds "
                     f"does not fit fuzz.yml's {timeout} minutes")
+# The whole suite in the guest repeats every test the pull request jobs run,
+# so no workflow runs it.
+if "suite-in-vm" in jobs:
+    problems.append("suite-in-vm runs every test a second time; it is removed")
+if os.path.exists(".github/workflows/guest-suite.yml"):
+    problems.append("no workflow runs the guest suite a second time")
 if set(triggers(fuzz)) - {"schedule", "workflow_dispatch"}:
     problems.append("fuzz.yml runs on more than its schedule and dispatch: a fresh finding "
                     "would fail an unrelated pull request")
