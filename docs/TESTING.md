@@ -12,6 +12,8 @@ the oracle's static-library link test.
 Each test tier uses rust-fs-core's tier.sh, refuses skipped and ignored tests,
 and checks a minimum executed count. Logs stay in tmp/logs/.
 
+`chore prove` runs the Linux CI tiers in order with a verdict and log per task. It needs a core sibling from PR #524 (`0eb222e6`) or later with prove API 1.
+
 ## Shared Linux guest
 
 The Linux tiers pin fs-linux-test-harness v0.12.0 and always join the host's
