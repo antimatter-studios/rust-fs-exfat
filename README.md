@@ -306,6 +306,13 @@ are the only verbs that open the image for writing: the volume is
 marked dirty while they run and clean when they finish, and one already marked
 dirty is refused.
 
+Plain `write` creates a missing file or empties the existing file and writes to it
+in place. A crash or power loss can leave the file empty or partly written.
+`write --atomic` requires replacement in one step. exFAT has no journal, so the
+command refuses with exit status 3 before opening the image or reading stdin.
+
+`write --at` changes the file in place. A crash or power loss part-way through can leave that range half written: part old bytes, part new. `--atomic` does not apply to it.
+
 `fsck.exfat` is check-only, with no repair mode. It checks boot copies, metadata,
 entry sets, chain allocation, cross-links and unreferenced allocated clusters.
 Dirty/media-failure flags are reported without clearing them. Vendor and unknown

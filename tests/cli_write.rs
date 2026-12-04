@@ -10,9 +10,12 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use write_support::{format, Layout};
+use write_support::{format, Geometry, Layout};
 
-struct Scratch(PathBuf);
+struct Scratch {
+    directory: PathBuf,
+    geometry: Geometry,
+}
 
 impl Scratch {
     fn new() -> Self {
@@ -25,21 +28,22 @@ impl Scratch {
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
         std::fs::create_dir_all(&directory).unwrap();
-        image_support::sparse_copy_bytes(
-            &format(&Layout::default()).0,
-            &directory.join("volume.img"),
-        );
-        Self(directory)
+        let (bytes, geometry) = format(&Layout::default());
+        image_support::sparse_copy_bytes(&bytes, &directory.join("volume.img"));
+        Self {
+            directory,
+            geometry,
+        }
     }
 
     fn image(&self) -> PathBuf {
-        self.0.join("volume.img")
+        self.directory.join("volume.img")
     }
 }
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.0).unwrap();
+        std::fs::remove_dir_all(&self.directory).unwrap();
     }
 }
 
@@ -64,6 +68,77 @@ fn json(output: &Output) -> Value {
         String::from_utf8_lossy(&output.stderr)
     );
     serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn atomic_write_refuses_without_changing_the_image() {
+    let scratch = Scratch::new();
+    let image = scratch.image();
+    json(&run(&image, &["write", "/existing"], b"original"));
+    let original = image_support::Snapshot::new(&image);
+    let missing_image = image.with_file_name("missing.img");
+    let message =
+        "--atomic: exFAT has no journal, so a file cannot be replaced in one step; nothing was written";
+    for (target, args) in [
+        (image.as_path(), &["write", "--atomic", "/existing"][..]),
+        (image.as_path(), &["write", "--atomic", "/missing"][..]),
+        (
+            image.as_path(),
+            &["write", "--atomic", "--at", "1", "/existing"][..],
+        ),
+        (
+            missing_image.as_path(),
+            &["write", "--atomic", "/existing"][..],
+        ),
+    ] {
+        let output = run(target, args, b"");
+        assert_eq!(output.status.code(), Some(3), "{args:?}: {output:?}");
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["error"], message);
+        assert!(output.stdout.is_empty());
+        original.assert_unchanged(&image);
+    }
+    assert!(!missing_image.exists());
+}
+
+#[test]
+fn write_help_lists_atomic_and_warns_about_range_writes() {
+    let output = run(Path::new("unused.img"), &["write", "--help"], b"");
+    assert!(output.status.success());
+    let help = String::from_utf8(output.stdout).unwrap();
+    assert!(help
+        .lines()
+        .any(|line| line.trim_start().starts_with("--atomic")));
+    assert!(help.contains("can leave that range half written: part old bytes, part new"));
+}
+
+#[test]
+fn plain_write_preserves_the_directory_entry() {
+    let scratch = Scratch::new();
+    let image = scratch.image();
+    let disk = image_support::Image::open(&image);
+    let root = scratch.geometry.cluster_offset(scratch.geometry.root);
+    let entry = (root..root + scratch.geometry.cluster)
+        .step_by(32)
+        .find(|&offset| disk.byte(offset) == 0)
+        .unwrap();
+
+    json(&run(&image, &["write", "/existing"], b"original"));
+    json(&run(
+        &image,
+        &["touch", "--created", "1700000000120", "/existing"],
+        b"",
+    ));
+    assert_eq!(disk.byte(entry), 0x85);
+    let created = disk.word(entry + 8);
+    let name = disk.read(entry + 64..entry + 96);
+    assert_eq!(name[0], 0xc1);
+
+    json(&run(&image, &["write", "/existing"], b"new"));
+    assert_eq!(disk.byte(entry), 0x85);
+    assert_eq!(disk.word(entry + 8), created);
+    assert_eq!(disk.read(entry + 64..entry + 96), name);
+    assert_eq!(run(&image, &["cat", "/existing"], b"").stdout, b"new");
 }
 
 #[test]
