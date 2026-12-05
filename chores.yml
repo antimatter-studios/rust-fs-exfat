@@ -49,7 +49,7 @@ chore_min_version: 0.19.0
 #   third            fixtures, VM     tests on the host, relan/   test
 #                                     exfat built and run in the guest
 #   oracle-macos     a Mac            the host: macOS's own tools oracle-macos
-#   vm               fixtures, VM     everything, in the guest    suite-in-vm
+#   vm               fixtures, VM     everything, in the guest    local only
 #   fixtures         the VM           the guest                   fixtures
 #
 # WHERE THINGS RUN, and why.
@@ -78,20 +78,19 @@ chore_min_version: 0.19.0
 #
 # QUIET BY DEFAULT, AND THE BUDGET IS A NUMBER. Every tier runs through
 # rust-fs-core's tier.sh: the whole run goes to tmp/logs/<tier>.log, a pass
-# prints one verdict, and a run that prints more than its measured budget
-# fails with exit 65. Each tier's budget and floor are measured; the
-# comments beside them say where, and docs/TESTING.md tabulates them.
+# prints one verdict, and a passing run up to 10% over either budget
+# warns. A passing run more than 10% over either budget exits 65.
+# The comments beside each budget and floor give their measurements.
+# The table in docs/TESTING.md records the same limits.
 
 vars:
   # The sibling pins. One place, read by `chore siblings`. URL as well as
   # ref, as rust-fs-ext4 has them.
   FS_CORE_URL: https://github.com/antimatter-studios/rust-fs-core.git
-  # The tiers and lint run ../rust-fs-core's scripts in place, and every CI
-  # job checks rust-fs-core out at this ref. v0.4.6 accepts ci-ok's
-  # cancelled ordinary-PR condition and expects agent-core v10, so it is
-  # the floor `chore siblings` holds a local sibling to. Cargo.toml's crate dependency
-  # is pinned separately.
-  FS_CORE_REF: v0.4.6
+  # This pins the shared tier and lint scripts to rust-fs-core #557, which
+  # introduced the 10% allowance and the agent-core v11 check. The crate
+  # dependency in Cargo.toml is pinned separately.
+  FS_CORE_REF: e033ec9ced4089707fbba0c38d8b19d2d8ae43f0
   LINUX_HARNESS_URL: https://github.com/antimatter-studios/fs-linux-test-harness.git
   # Every consumer uses the shared guest; no host-directory opt-in is needed.
   # v0.7.1 disables guest auto-updates on every boot, defaults builds to one
@@ -572,12 +571,19 @@ tasks:
     # the tier measured 46 lines / 2,554 bytes before and 48 / 2,716
     # after. The cache PR budget of 55 / 3,150 leaves seven lines
     # and 434 bytes above the new measurement.
+    # tests/scripts/test-outcomes.sh adds its `== name` line and six fixed
+    # `ok` lines, 7 lines / 335 bytes, counted from its echo strings (its
+    # output is constant). On origin/main 59ab935 the tier measured 57
+    # lines / 3,124 bytes with it (Linux, 2026-12-04); 64 / 3,600 leaves
+    # seven lines and 476 bytes, the same room the cache guard left.
+    # The one-stream check of the guest suite adds one `ok` line: 58 /
+    # 3,195 measured the same way, which 64 / 3,600 still holds.
     cmds:
       - |
         set -eu
         # Several shell checks parse YAML; validate their shared Python dependency first.
         scripts/tools.sh --check >/dev/null
-        bash ../rust-fs-core/scripts/tier.sh --refuse-skips scripts scripts 55 3150 -- bash -c '
+        bash ../rust-fs-core/scripts/tier.sh --refuse-skips scripts scripts 64 3600 -- bash -c '
           set -eu
           for t in tests/scripts/*.sh; do
             echo "== $t"

@@ -12,7 +12,7 @@
 # merge queue's full run, never by the quick one.
 #
 # Today every job in ci.yml runs in both profiles; the plan is what the VM
-# jobs (fixtures, test, suite-in-vm: #120-#126) are gated on when they land.
+# tiers (the vm job's: #120-#126) are gated on when they land.
 set -euo pipefail
 event="${1:-}"
 title="${2:-}"

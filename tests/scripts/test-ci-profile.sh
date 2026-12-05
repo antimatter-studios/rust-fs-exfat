@@ -142,14 +142,18 @@ else:
 # `<job>-gate`, which asks the runner gate for a class. The gate has the job's
 # `needs` and `if`, and the job reads needs.<job>-gate.outputs.runner.
 classes = {
-    "changes": "linux-x64", "unit": "linux-x64", "fixtures": "linux-x64-kvm",
-    "images": "linux-x64", "test": "linux-x64-kvm", "suite-in-vm": "linux-x64-kvm",
-    "test-arm64": "linux-arm64", "oracle-macos": "macos-arm64", "package": "linux-x64",
-    "semver": "linux-x64", "msrv": "linux-x64", "wasm": "linux-x64", "cli": "linux-x64", "image-safety": "linux-x64",
-    "provenance": "linux-x64", "scripts": "linux-x64", "ci-ok": "linux-x64",
+    "changes": "linux-x64", "unit": "linux-x64", "vm": "linux-x64-kvm",
+    "images": "linux-x64",
+    "test-arm64": "linux-arm64", "oracle-macos": "macos-arm64", "checks": "linux-x64",
+    "cli": "linux-x64", "image-safety": "linux-x64", "ci-ok": "linux-x64",
 }
 # Jobs whose runner is a light Linux one that stays apart from the VM jobs.
-gated = "unit msrv package provenance scripts semver cli wasm images".split()
+gated = "unit checks cli images".split()
+# The short checks that share the `checks` job, in the order it runs them, and the chore task(s)
+# each runs. Each is its own named step with an id, so a failure shows as that step and the later
+# ones still run (`if: ${!cancelled()}`).
+CHECKS = {"msrv": ["check:msrv"], "semver": ["check:semver"], "package": ["test:package"],
+          "wasm": ["tools:wasm", "test:wasm"], "provenance": ["check:provenance"], "scripts": ["test:scripts"]}
 for name, cls in classes.items():
     job = jobs.get(name, {})
     gate_name = name + "-gate"
@@ -188,15 +192,14 @@ for name in gated:
     else:
         run = st[tools].get("run", "")
         packages = {"perl"}
-        if name not in ("provenance", "scripts"):
-            packages.add("build-essential")
-        if name in ("unit", "scripts"):
+        packages.add("build-essential")
+        if name in ("unit", "checks"):
             packages.update(("python3-venv", "ripgrep"))
             if not any("pip\" install --quiet PyYAML==6.0.3" in s.get("run", "") for s in st):
                 problems.append(f"{name} must install PyYAML")
-        if name == "provenance":
-            packages.add("ripgrep")
-        if name == "wasm":
+        if name == "unit":
+            packages.add("time")
+        if name == "checks":
             packages.update(("pkg-config", "libssl-dev"))
             if not any("actions/setup-node@" in s.get("uses", "") for s in st):
                 problems.append("wasm must install Node explicitly")
@@ -204,7 +207,7 @@ for name in gated:
         if (call[:2] != ["bash", "scripts/ci-ensure-packages.sh"] or
                 set(call[2:]) != packages or "if" in st[tools]):
             problems.append(f"{name} must check {sorted(packages)} before refreshing apt")
-    if name not in ("provenance", "scripts") and not any(
+    if not any(
         "dtolnay/rust-toolchain@" in s.get("uses", "")
         and str(s.get("with", {}).get("toolchain")) == "1.95.0" for s in st
     ):
@@ -212,7 +215,7 @@ for name in gated:
 # Check the compiler and lint steps outside the stock-tool checks above.
 package_workflows = {**workflows, "release.yml": load(".github/workflows/release.yml")}
 compiler_jobs = {
-    "ci.yml": ("fixtures", "test", "suite-in-vm", "test-arm64", "provenance", "scripts"),
+    "ci.yml": ("vm", "test-arm64"),
     "fuzz.yml": ("fuzz",),
     "release.yml": ("test", "publish"),
 }
@@ -272,17 +275,29 @@ required = {
     "images": ["test:images"],
     "test-arm64": ["lint", "build", "test:unit", "test:images"],
     "oracle-macos": ["build", "test:unit", "test:images", "test:oracle-macos"],
-    "suite-in-vm": ["siblings", "test:vm"],
-    "test": ["siblings", "tools", "test:oracle", "test:kernel", "test:third"],
-    "package": ["test:package"],
-    "semver": ["check:semver"],
-    "msrv": ["check:msrv"],
-    "wasm": ["tools:wasm", "test:wasm"],
+    "vm": ["siblings", "tools", "fixtures", "test:oracle", "test:kernel", "test:third"],
+    "checks": [t for ts in CHECKS.values() for t in ts],
     "cli": ["cli:install", "test:cli"],
-    "provenance": ["check:provenance"],
-    "scripts": ["test:scripts"],
-    "fixtures": ["siblings", "tools", "fixtures"],
 }
+# The vm job hands its fixtures on before its oracles run, and makes the
+# runner's exfatprogs unusable before any of them, as the fixtures and test
+# jobs did when they were two.
+vm_steps = steps(jobs.get("vm", {}))
+vm_tasks = [chore_tasks(s.get("run")) for s in vm_steps]
+built = next((i for i, ts in enumerate(vm_tasks) if "fixtures" in ts), None)
+handed = next((i for i, s in enumerate(vm_steps) if "upload-artifact" in str(s.get("uses", ""))
+               and (s.get("with") or {}).get("name") == "fixtures"), None)
+poisoned = next((i for i, s in enumerate(vm_steps) if "exfatprogs unusable" in str(s.get("name", ""))), None)
+first_oracle = next((i for i, ts in enumerate(vm_tasks) if "test:oracle" in ts), None)
+if None in (built, handed, poisoned, first_oracle) or not built < handed < first_oracle or not poisoned < first_oracle:
+    problems.append("the vm job must build the fixtures, upload them, and poison the runner's exfatprogs before its oracles")
+for name in ("images", "test-arm64", "oracle-macos"):
+    for job_name in (name, name + "-gate"):
+        needs = jobs.get(job_name, {}).get("needs", [])
+        needs = [needs] if isinstance(needs, str) else needs
+        if "vm" not in needs:
+            problems.append(f"{job_name} must need vm, which builds the fixtures artifact")
+
 for name, tasks in required.items():
     job = jobs.get(name)
     if job is None:
@@ -304,13 +319,13 @@ tier = next((i for i, r in enumerate(unit_runs) if "test:unit" in chore_tasks(r)
 if guard is None or tier is None or guard > tier:
     problems.append("the unit job does not refuse fixture images before its tier runs")
 
-wasm_runs = [s.get("run") or "" for s in steps(jobs.get("wasm", {}))]
+wasm_runs = [s.get("run") or "" for s in steps(jobs.get("checks", {}))]
 build = next((i for i, r in enumerate(wasm_runs) if r.strip() ==
               "cargo test --locked --target wasm32-unknown-unknown --test wasm --no-run"), None)
 tools = next((i for i, r in enumerate(wasm_runs) if "tools:wasm" in chore_tasks(r)), None)
 tier = next((i for i, r in enumerate(wasm_runs) if "test:wasm" in chore_tasks(r)), None)
 if build is None or tools is None or tier is None or not tools < build < tier:
-    problems.append("the wasm job must build its test after tools and before the tier")
+    problems.append("the wasm check must build its test after tools and before the tier")
 
 for wf, doc in workflows.items():
     for jname, job in (doc.get("jobs") or {}).items():
@@ -318,6 +333,50 @@ for wf, doc in workflows.items():
             for t in chore_tasks(s.get("run")):
                 if t not in chores and t.split(":")[0] not in included:
                     problems.append(f"{wf} {jname} runs `chore {t}`, which chores.yml does not have")
+
+# 3b. THE SHORT CHECKS SHARE ONE JOB, AND NONE HIDES ANOTHER. Each is a named step with its own id,
+# running its task(s); a later check runs after an earlier one failed (`if: ${{ !cancelled() }}`,
+# no continue-on-error), and a last step fails the job unless every check's outcome is `success`
+# (a skipped step is not one). The merged jobs are not also left behind as jobs of their own.
+checks_job = jobs.get("checks") or {}
+cst = steps(checks_job)
+for cid, tasks in CHECKS.items():
+    hit = [s for s in cst if s.get("id") == cid]
+    if len(hit) != 1:
+        problems.append(f"checks has {len(hit)} steps with id `{cid}`, not one")
+        continue
+    if [t for t in chore_tasks(hit[0].get("run")) if t in tasks][-1:] != tasks[-1:]:
+        problems.append(f"checks step `{cid}` does not run `chore {tasks[-1]}`")
+    cond = re.sub(r"\s+", "", str(hit[0].get("if", "")).replace("${{", "").replace("}}", ""))
+    if cond != "!cancelled()":
+        problems.append(f"checks step `{cid}` runs on `{hit[0].get('if')}`, not `${{{{ !cancelled() }}}}`: a failed earlier check would hide it")
+    if "continue-on-error" in hit[0] or "continue-on-error" in checks_job:
+        problems.append(f"checks `{cid}` sets continue-on-error: a failed check would not fail the job")
+verdict = [s for s in cst if "outcome" in str(s.get("env", "")) and "success" in str(s.get("run", ""))]
+if len(verdict) != 1 or str(verdict[0].get("if", "")).replace("${{", "").replace("}}", "").strip() != "!cancelled()":
+    problems.append("checks has no last step that fails the job unless every check's outcome is success")
+elif any(f"steps.{cid}.outcome" not in str(verdict[0].get("env", "")) for cid in CHECKS):
+    problems.append("the checks verdict step does not read every check's outcome")
+elif cst[-1] is not verdict[0]:
+    problems.append("the checks verdict step is not the last step")
+# Every command the six old jobs ran is still run, and exactly once, in the checks job.
+runs_text = "\n".join(str(s.get("run", "")) for s in cst)
+for what, count in (
+    ("scripts/ci-install-chore.sh", 1),
+    ("cargo test --locked --target wasm32-unknown-unknown --test wasm --no-run", 1),
+    ('pip" install --quiet PyYAML==6.0.3', 1),
+):
+    n = runs_text.count(what)
+    if n != count:
+        problems.append(f"the checks job runs `{what}` {n} times, not {count}")
+for cid, tasks in CHECKS.items():
+    for t in tasks:
+        n = sum(chore_tasks(s.get("run")).count(t) for s in cst)
+        if n != 1:
+            problems.append(f"the checks job runs `chore {t}` {n} times, not once")
+for gone in CHECKS:
+    if gone in jobs or gone + "-gate" in jobs:
+        problems.append(f"`{gone}` is still a job of its own beside the checks job")
 
 # 4. Tier-log uploads wait for their tier.
 for wf, doc in workflows.items():
@@ -327,25 +386,34 @@ for wf, doc in workflows.items():
         uploads = [i for i, s in enumerate(st)
                    if "upload-artifact" in str(s.get("uses", ""))
                    and "tmp/logs" in str((s.get("with") or {}).get("path", ""))]
+        # A job runs one tier, id `tier`; the `checks` job runs several, each under its own id.
+        tier_ids = ["package", "semver", "wasm", "scripts"] if jname == "checks" else ["tier"]
         tier_at = ids.index("tier") if "tier" in ids else None
-        if tier_at is not None:
-            tasks = chore_tasks(st[tier_at].get("run"))
-            if not tasks or not writes_tier_log(tasks[0]):
-                problems.append(f"{wf} {jname}: the step with id `tier` runs no task that writes a tier log")
-            if not uploads:
-                problems.append(f"{wf} {jname} runs a tier and keeps no tier log")
+        for tid in (tier_ids if jname == "checks" else ([] if tier_at is None else ["tier"])):
+            at = ids.index(tid) if tid in ids else None
+            if at is None:
+                problems.append(f"{wf} {jname}: no step with id `{tid}`")
+                continue
+            tasks = chore_tasks(st[at].get("run"))
+            if not tasks or not writes_tier_log(tasks[-1]):
+                problems.append(f"{wf} {jname}: the step with id `{tid}` runs no task that writes a tier log")
+        if (tier_at is not None or jname == "checks") and not uploads:
+            problems.append(f"{wf} {jname} runs a tier and keeps no tier log")
         for i in uploads:
             s = st[i]
             cond = re.sub(r"\s+", "", str(s.get("if", "")).replace("${{", "").replace("}}", ""))
-            if cond != "always()&&steps.tier.outcome!='skipped'":
+            m = re.fullmatch(r"always\(\)&&steps\.([a-z0-9-]+)\.outcome!='skipped'", cond)
+            tid = m.group(1) if m else None
+            if tid is None or (jname != "checks" and tid != "tier") or (jname == "checks" and tid not in tier_ids):
                 problems.append(f"{wf} {jname}: a tier-log upload runs on `{s.get('if')}`, "
-                                "not `always() && steps.tier.outcome != 'skipped'`")
-            if tier_at is None or tier_at > i:
-                problems.append(f"{wf} {jname}: a tier-log upload comes before any step with id `tier`")
+                                "not `always() && steps.<tier id>.outcome != 'skipped'`")
+                tid = tid or "tier"
+            if tid not in ids or ids.index(tid) > i:
+                problems.append(f"{wf} {jname}: a tier-log upload comes before its step with id `{tid}`")
             w = s.get("with") or {}
             if w.get("if-no-files-found") != "error":
                 problems.append(f"{wf} {jname}: a tier-log upload does not refuse an empty path")
-            want = "tier-logs-fuzz" if wf == "fuzz.yml" else f"tier-logs-{jname}"
+            want = "tier-logs-fuzz" if wf == "fuzz.yml" else (f"tier-logs-{tid}" if jname == "checks" else f"tier-logs-{jname}")
             if w.get("name") != want:
                 problems.append(f"{wf} {jname}: the tier logs are uploaded as {w.get('name')!r}, not {want!r}")
 
@@ -368,6 +436,13 @@ if not m or not isinstance(timeout, int):
 elif int(m.group(1)) + 30 * 60 > timeout * 60:
     problems.append(f"fuzz-all.sh may fuzz {m.group(1)}s, which with 1800s for the builds "
                     f"does not fit fuzz.yml's {timeout} minutes")
+# CI already runs these tests in the individual tiers.
+if "suite-in-vm" in jobs or os.path.exists(".github/workflows/guest-suite.yml"):
+    problems.append("CI must not run the duplicate guest suite")
+for workflow in workflows.values():
+    for job in workflow.get("jobs", {}).values():
+        if any("test:vm" in chore_tasks(step.get("run")) for step in steps(job)):
+            problems.append("chore test:vm is reserved for local runs")
 if set(triggers(fuzz)) - {"schedule", "workflow_dispatch"}:
     problems.append("fuzz.yml runs on more than its schedule and dispatch: a fresh finding "
                     "would fail an unrelated pull request")
