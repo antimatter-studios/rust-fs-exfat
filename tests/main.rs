@@ -49,6 +49,7 @@ mod walk_support;
 mod write;
 mod write_cost;
 mod write_files;
+mod write_refused;
 mod write_remove;
 mod write_rename;
 mod write_support;

@@ -2,7 +2,7 @@
 //! the whole image before and after, so contents, names, bitmap, FAT, entry
 //! sets and checksums are all covered.
 
-mod write_support;
+use crate::write_support;
 
 use fs_exfat::volume::{ReadLimits, Volume};
 use fs_exfat::write::{NewEntry, SetTimes, WriteVolume};

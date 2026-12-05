@@ -1,4 +1,3 @@
-mod memory_support;
 #[path = "file/scale.rs"]
 mod scale;
 use crate::support;
