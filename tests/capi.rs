@@ -460,7 +460,16 @@ fn mkfs_refuses_a_path_in_use_with_ebusy_and_writes_nothing() {
         let said = CStr::from_ptr(fs_exfat_last_error()).to_str().unwrap();
         assert!(said.contains("is in use, so nothing was written"), "{said}");
         before.assert_unchanged(&target);
+        // A child another test forks meanwhile shares this descriptor until it
+        // execs, and would keep the lock past the close: release it first.
+        lock.unlock().unwrap();
         drop(lock);
-        assert_eq!(fs_exfat_mkfs(path.as_ptr(), ptr::null()), 0);
+        let code = fs_exfat_mkfs(path.as_ptr(), ptr::null());
+        assert_eq!(
+            code,
+            0,
+            "{}",
+            CStr::from_ptr(fs_exfat_last_error()).to_string_lossy()
+        );
     }
 }
