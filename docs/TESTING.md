@@ -14,7 +14,7 @@ and checks a minimum executed count. Logs stay in tmp/logs/.
 
 ## Shared Linux guest
 
-The Linux tiers pin fs-linux-test-harness v0.12.0 and always join the host's
+The Linux tiers follow fs-linux-test-harness's `latest` release tag and always join the host's
 shared guest. No directory export is needed: each run attaches its own worktree
 at `/repo` and its own share at `/share`. A tier or fixture build ends only its
 own session; the guest stays up for subsequent runs and other consumers.
