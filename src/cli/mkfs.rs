@@ -7,12 +7,12 @@
 
 use crate::interface;
 use crate::mkfs::{self, FormatError, FormatOptions, Layout, MAX_LABEL_UNITS};
+use crate::write_claim;
 use crate::Error;
 use fs_core::cli::clap::{value_parser, Arg, ArgAction, ArgMatches, Command};
 use fs_core::cli::{self, CliError, Json, Outcome};
 use fs_core::{BlockRead, FileDevice};
 use std::ffi::OsString;
-use std::fs::OpenOptions;
 use std::path::Path;
 
 pub(super) fn command() -> Command {
@@ -225,7 +225,13 @@ fn guid_text(guid: Option<[u8; 16]>) -> Json {
     }
 }
 
-fn report(layout: &Layout, label: Option<String>, guid: Option<[u8; 16]>, dry_run: bool) -> Json {
+fn report(
+    layout: &Layout,
+    label: Option<String>,
+    guid: Option<[u8; 16]>,
+    dry_run: bool,
+    notes: &[String],
+) -> Json {
     Json::object([
         ("dry_run", Json::from(dry_run)),
         ("bytes_per_sector", Json::from(layout.bytes_per_sector())),
@@ -258,6 +264,10 @@ fn report(layout: &Layout, label: Option<String>, guid: Option<[u8; 16]>, dry_ru
             "oem_parameters_preserved",
             Json::from(layout.oem_parameters_preserved),
         ),
+        (
+            "notes",
+            Json::Arr(notes.iter().map(|n| Json::from(n.as_str())).collect()),
+        ),
     ])
 }
 
@@ -284,20 +294,30 @@ pub(super) fn run(matches: &ArgMatches) -> Result<Outcome, CliError> {
             .label
             .as_ref()
             .map(|units| String::from_utf16_lossy(units));
-        return Ok(Outcome::report(report(&layout, label, layout.guid, true)));
+        return Ok(Outcome::report(report(
+            &layout,
+            label,
+            layout.guid,
+            true,
+            &[],
+        )));
     }
-    if !exists {
+    let end = options.size_bytes.unwrap_or(u64::MAX);
+    let claimed = if exists {
+        // Refused before anything is written while something else uses it.
+        write_claim::Device::open(target, 0, end)
+    } else {
         // Checked before anything exists, so a refused layout leaves no file.
-        mkfs::plan(options.size_bytes.unwrap(), &options).map_err(refused)?;
-        let file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(target)
-            .map_err(|error| io_failed(error, target))?;
-        file.set_len(options.size_bytes.unwrap())
-            .map_err(|error| io_failed(error, target))?;
-    }
-    let device = FileDevice::open_rw(target).map_err(|error| failed(error.into()))?;
+        mkfs::plan(end, &options).map_err(refused)?;
+        write_claim::Device::create(target, 0, end)
+    };
+    let device = claimed.map_err(|error| match error {
+        write_claim::Error::Io(error) if exists => failed(fs_core::Error::Io(error).into()),
+        write_claim::Error::Io(error) => io_failed(error, target),
+        error => CliError::failed(error.message(target)),
+    })?;
+    // In the report: the other stream holds an error and nothing else.
+    let notes = device.notes().to_vec();
     let layout = mkfs::format(&device, &options).map_err(refused)?;
     drop(device);
     // The report comes from the volume as the strict reader sees it.
@@ -314,5 +334,6 @@ pub(super) fn run(matches: &ArgMatches) -> Result<Outcome, CliError> {
         metadata.label.clone(),
         metadata.guid,
         false,
+        &notes,
     )))
 }

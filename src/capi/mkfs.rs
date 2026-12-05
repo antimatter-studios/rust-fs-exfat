@@ -10,10 +10,10 @@ use super::{
     guard, string, CallbackDevice, CallbackRead, FsExfatRwCallbacks, EINVAL, EIO, EROFS, LAST_ERRNO,
 };
 use crate::mkfs::{self, FormatError, FormatOptions, Layout};
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+use crate::write_claim;
 use crate::{Error, Result};
 use fs_core::ffi::set_last_error;
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-use fs_core::FileDevice;
 use std::ffi::{c_char, c_int};
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 use std::path::Path;
@@ -97,6 +97,10 @@ fn run(body: impl FnOnce() -> Result<std::result::Result<Layout, FormatError>>) 
 /// # Safety
 /// `path` must be a NUL-terminated UTF-8 string naming an existing file or
 /// device; `options` must be NULL or valid.
+///
+/// A path in use, or whose use cannot be found out, is refused with EBUSY before
+/// it is opened to write. An image that cannot be locked is formatted all the
+/// same. The callback form has no path to ask about.
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 #[no_mangle]
 pub unsafe extern "C" fn fs_exfat_mkfs(
@@ -106,7 +110,9 @@ pub unsafe extern "C" fn fs_exfat_mkfs(
     run(|| {
         let path = Path::new(unsafe { string(path)? });
         let options = unsafe { self::options(options)? };
-        let device = FileDevice::open_rw(path)?;
+        let end = options.size_bytes.unwrap_or(u64::MAX);
+        let device = write_claim::Device::open(path, 0, end)
+            .map_err(|error| write_claim::device_error(error, path))?;
         Ok(mkfs::format(&device, &options))
     })
 }

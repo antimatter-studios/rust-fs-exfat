@@ -376,3 +376,19 @@ fn a_512_byte_sector_volume_mounts_for_writing_on_a_4096_byte_device() {
         assert!(matches!(reader.lookup("/one.bin"), Err(Error::NotFound)));
     }
 }
+
+/// What a second writer's own reading of the volume tells it. Somebody who
+/// mounted it to write is seen from the moment of the mount, though nothing was
+/// changed; a reader never is.
+#[test]
+fn an_idle_mount_of_ours_is_marked_dirty_and_refuses_another() {
+    let (image, _) = format(&Layout::default());
+    let device = Memory::new(image);
+    let reader = fs_exfat::volume::Volume::open(device.clone()).unwrap();
+    let idle = WriteVolume::mount(device.clone()).unwrap();
+    let refused = WriteVolume::mount(device.clone()).err().expect("refused");
+    assert!(refused.to_string().contains("marked dirty"), "{refused}");
+    idle.unmount().unwrap();
+    WriteVolume::mount(device).unwrap().unmount().unwrap();
+    drop(reader);
+}

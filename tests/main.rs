@@ -7,6 +7,7 @@ mod cuts;
 mod kinds;
 #[path = "oracle/linux_mkfs.rs"]
 mod linux_mkfs;
+mod memory_support;
 mod scale_support;
 use support as base;
 mod boot;
@@ -48,6 +49,7 @@ mod walk_support;
 mod write;
 mod write_cost;
 mod write_files;
+mod write_refused;
 mod write_remove;
 mod write_rename;
 mod write_support;

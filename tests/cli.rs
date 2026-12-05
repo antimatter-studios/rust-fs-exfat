@@ -379,6 +379,7 @@ fn mkfs_dry_runs_and_refusals_write_nothing() {
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["dry_run"], true);
     assert_eq!(report["cluster_size"], 128 << 10);
+    assert_eq!(report["notes"], serde_json::json!([]));
     assert!(!target.exists());
     for arguments in [
         &["--size", "64M", "-L", "a label too long"][..],
@@ -392,6 +393,9 @@ fn mkfs_dry_runs_and_refusals_write_nothing() {
         let output = mkfs(arguments, &target);
         assert_eq!(output.status.code(), Some(2), "{arguments:?}");
         assert!(!target.exists(), "{arguments:?}");
+        // Nothing but the error is there.
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], 2, "{arguments:?}");
     }
     let original = Snapshot::new(&fixture.image);
     let output = mkfs(&["-n"], &fixture.image);
@@ -406,4 +410,40 @@ fn mkfs_dry_runs_and_refusals_write_nothing() {
     assert!(String::from_utf8(help.stdout)
         .unwrap()
         .contains("mkfs.exfat"));
+}
+
+/// Who else counts as a user of a target is src/write_claim.rs's tests.
+#[test]
+fn mkfs_refuses_a_target_in_use_and_writes_nothing() {
+    let fixture = interface_support::Temp::new();
+    let before = image_support::Snapshot::new(&fixture.image);
+    let lock = std::fs::File::open(&fixture.image).unwrap();
+    lock.lock().unwrap();
+    let output = mkfs(&[], &fixture.image);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let error = String::from_utf8_lossy(&output.stderr);
+    let wanted = format!(
+        "{} is in use, so nothing was written: another process holds a lock on it; \
+         unmount, detach or close it, and run again",
+        fixture.image.display()
+    );
+    assert!(error.contains(&wanted), "{error}");
+    before.assert_unchanged(&fixture.image);
+    // A dry run only reads.
+    assert!(mkfs(&["-n"], &fixture.image).status.success());
+    drop(lock);
+    let output = mkfs(&[], &fixture.image);
+    assert!(output.status.success(), "{output:?}");
+}
+
+/// A note is in the report, and the other stream has nothing.
+#[test]
+fn mkfs_puts_its_notes_in_the_report() {
+    let fixture = interface_support::Temp::new();
+    let target = fixture.directory.join("noted.img");
+    let output = mkfs(&["--size", "8M"], &target);
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(report["notes"].is_array(), "{report}");
 }

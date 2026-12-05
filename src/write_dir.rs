@@ -34,7 +34,7 @@ const STREAM: u8 = 0xc0;
 const NAME: u8 = 0xc1;
 const NAME_UNITS_PER_ENTRY: usize = 15;
 /// Section 7.6.5: a directory's DataLength may not exceed 256 MiB.
-const MAX_DIRECTORY_BYTES: u64 = 256 * 1024 * 1024;
+pub(crate) const MAX_DIRECTORY_BYTES: u64 = 256 * 1024 * 1024;
 /// The most directory bytes the cache holds before it is emptied, all but
 /// the root, between operations.
 const DIR_CACHE_BYTES: usize = 64 * 1024 * 1024;
@@ -55,6 +55,9 @@ pub(crate) struct CachedDir {
     names: HashMap<Vec<u16>, usize>,
     /// No entry before this offset is free.
     free_from: usize,
+    /// Entries in use lie after the end-of-directory marker, where no reader
+    /// looks; a set written over the marker would bring them back.
+    stale_end: bool,
 }
 
 impl CachedDir {
@@ -73,12 +76,17 @@ impl CachedDir {
             .chunks_exact(ENTRY)
             .position(|entry| entry[0] & 0x80 == 0)
             .map_or(bytes.len(), |index| index * ENTRY);
+        let stale_end = bytes
+            .chunks_exact(ENTRY)
+            .skip_while(|entry| entry[0] != 0)
+            .any(|entry| entry[0] & 0x80 != 0);
         Ok(Self {
             allocation,
             bytes,
             root,
             names,
             free_from,
+            stale_end,
         })
     }
 
@@ -189,7 +197,7 @@ pub(crate) fn file_name(component: &str) -> Result<Vec<u16>> {
     Ok(name)
 }
 
-fn components(path: &str) -> Result<Vec<&str>> {
+pub(crate) fn components(path: &str) -> Result<Vec<&str>> {
     let parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
     if parts.len() > 1024 {
         return Err(Error::Unsupported("path exceeds 1024 components"));
@@ -265,6 +273,11 @@ pub(crate) fn set_stream(raw: &mut [u8], allocation: &Allocation, valid: u64, le
 pub(crate) fn seal(raw: &mut [u8]) {
     let checksum = metadata::set_checksum(raw);
     put16(raw, 2, checksum);
+}
+
+/// How many entries a new set for `name` takes.
+pub(crate) fn set_entries(name: &[u16]) -> usize {
+    2 + name.len().div_ceil(NAME_UNITS_PER_ENTRY)
 }
 
 /// A new File, Stream Extension and File Name set for `name`, with an empty
@@ -423,7 +436,24 @@ impl<Device: BlockDevice> WriteVolume<Device> {
                 "stream chain length differs from allocation",
             ));
         }
+        let known = self.chain_is_loaded(&allocation);
         self.load_chain(&allocation)?;
+        // Writing or freeing a system cluster would destroy the bitmap, the
+        // Up-case Table or the root directory; one that another stream holds
+        // too, that stream.
+        let chain = match known {
+            true => &self.chain(&allocation)?[..1],
+            false => self.chain(&allocation)?,
+        };
+        if chain.iter().any(|c| self.volume.is_system_cluster(*c)) {
+            return Err(Error::Invalid("stream uses a system cluster"));
+        }
+        if self
+            .claims()
+            .is_some_and(|claims| chain.iter().any(|&cluster| claims.shared(cluster)))
+        {
+            return Err(Error::Invalid("stream shares a cluster with another"));
+        }
         Ok(allocation)
     }
 
@@ -595,14 +625,11 @@ impl<Device: BlockDevice> WriteVolume<Device> {
     }
 
     /// Adds a cluster of unused entries to the end of a directory and
-    /// records the new length in its parent.
+    /// records the new length in its parent. [`Self::ensure_slots`] has
+    /// checked that there is room.
     fn grow(&mut self, dir: &mut Dir) -> Result<()> {
         let cluster_size = self.volume.boot().cluster_size();
-        let cached = self.cached(dir.first)?;
-        if cached.bytes.len() as u64 + cluster_size > MAX_DIRECTORY_BYTES {
-            return Err(Error::NoSpace);
-        }
-        let mut allocation = cached.allocation;
+        let mut allocation = self.cached(dir.first)?.allocation;
         self.extend_clusters(&mut allocation, 1)?;
         let added = allocation.last_cluster();
         // A new directory cluster is all end-of-directory entries before
@@ -633,16 +660,54 @@ impl<Device: BlockDevice> WriteVolume<Device> {
         Ok(())
     }
 
+    /// Finds out, before anything changes, whether a set of `count` entries
+    /// fits in `dir` with `more` clusters allocated besides.
+    pub(crate) fn ensure_slots(&mut self, dir: &Dir, count: usize, more: u32) -> Result<()> {
+        let cached = self.cached(dir.first)?;
+        let found = free_run(&cached.bytes, cached.free_from, count);
+        if cached.stale_end {
+            let end = cached
+                .bytes
+                .chunks_exact(ENTRY)
+                .take_while(|entry| entry[0] != 0)
+                .count();
+            if found.is_none_or(|offset| offset / ENTRY + count > end) {
+                return Err(Error::Invalid("entries in use after a directory's end"));
+            }
+        }
+        let mut growth = 0;
+        if found.is_none() {
+            let cluster_size = self.volume.boot().cluster_size();
+            let free = cached.bytes.chunks_exact(ENTRY).rev();
+            let free = free.take_while(|entry| entry[0] & 0x80 == 0).count();
+            growth = ((count - free) * ENTRY).div_ceil(cluster_size as usize) as u32;
+            let length = cached.bytes.len() as u64 + u64::from(growth) * cluster_size;
+            // The mount reads the root directory whole.
+            let most = match cached.root {
+                true => MAX_DIRECTORY_BYTES.min(self.volume.limits().max_metadata_bytes as u64),
+                false => MAX_DIRECTORY_BYTES,
+            };
+            if length > most {
+                return Err(Error::NoSpace);
+            }
+            let allocation = cached.allocation;
+            self.load_chain(&allocation)?;
+        }
+        self.ensure_room(growth.checked_add(more).ok_or(Error::NoSpace)?, 0)
+    }
+
+    /// Makes room in `dir` for a set of `length` bytes, growing it as needed.
+    pub(crate) fn reserve(&mut self, dir: &mut Dir, length: usize) -> Result<()> {
+        self.ensure_slots(dir, length / ENTRY, 0)?;
+        self.make_slots(dir, length / ENTRY).map(drop)
+    }
+
     /// Places a new set in the first free run of `dir`, growing it as needed.
+    /// A set there is no room for changes nothing.
     pub(crate) fn insert(&mut self, dir: &mut Dir, raw: Vec<u8>) -> Result<Set> {
         let count = raw.len() / ENTRY;
-        let offset = loop {
-            let cached = self.cached(dir.first)?;
-            if let Some(offset) = free_run(&cached.bytes, cached.free_from, count) {
-                break offset;
-            }
-            self.grow(dir)?;
-        };
+        self.ensure_slots(dir, count, 0)?;
+        let offset = self.make_slots(dir, count)?;
         let set = Set {
             dir: dir.first,
             offset,
@@ -654,6 +719,17 @@ impl<Device: BlockDevice> WriteVolume<Device> {
             cached.free_from = offset + set.raw.len();
         }
         Ok(set)
+    }
+
+    /// Grows `dir` until it has a run of `count` free entries, and says where.
+    fn make_slots(&mut self, dir: &mut Dir, count: usize) -> Result<usize> {
+        loop {
+            let cached = self.cached(dir.first)?;
+            if let Some(offset) = free_run(&cached.bytes, cached.free_from, count) {
+                return Ok(offset);
+            }
+            self.grow(dir)?;
+        }
     }
 
     /// Caches a new, empty directory's single cluster of end-of-directory

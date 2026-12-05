@@ -76,6 +76,11 @@ impl FatWindow {
         }
     }
 
+    pub(crate) fn covers(&self, cluster: u32) -> bool {
+        let offset = u64::from(cluster) * 4;
+        offset / CHUNK_BYTES as u64 * CHUNK_BYTES as u64 == self.cached
+    }
+
     /// The cluster's FAT entry. A read error is returned only when the
     /// entry's own sector does not read; that sector is read again first.
     pub fn entry(
