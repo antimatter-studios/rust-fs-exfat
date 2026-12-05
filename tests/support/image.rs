@@ -148,7 +148,8 @@ impl Snapshot {
     pub fn new(path: &Path) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let target = path.with_file_name(format!(
-            ".image-snapshot-{}-{}",
+            ".image-snapshot-{}-{}-{}",
+            module_path!().replace("::", "-"),
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));

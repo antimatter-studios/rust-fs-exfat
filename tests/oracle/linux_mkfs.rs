@@ -33,7 +33,8 @@ impl Image {
     fn format(sector: u32, size: u64, cluster: u64) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let directory = repo().join(format!(
-            "tmp/linux-mkfs-{}-{}",
+            "tmp/linux-mkfs-{}-{}-{}",
+            module_path!().replace("::", "-"),
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));

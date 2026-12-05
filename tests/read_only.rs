@@ -2,10 +2,8 @@ use fs_core::BlockRead;
 use fs_exfat::device::Reader;
 use std::sync::{Arc, Mutex};
 
-#[path = "support/image.rs"]
-mod image_support;
-#[path = "interface_support/mod.rs"]
-mod support;
+use crate::image_support;
+use crate::interface_support as support;
 
 #[path = "support/image_tests.rs"]
 mod image_tests;

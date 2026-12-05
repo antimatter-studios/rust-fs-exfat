@@ -1,4 +1,4 @@
-mod support;
+use crate::support;
 
 use fs_exfat::metadata::{
     checksum32, set_checksum, AllocationBitmap, FatEntry, RootMetadata, UpcaseTable,

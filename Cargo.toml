@@ -2,6 +2,7 @@
 name = "rust-fs-exfat"
 version = "0.4.0"
 edition = "2021"
+autotests = false
 rust-version = "1.95"
 license = "MIT"
 description = "exFAT filesystem driver: strict reader, writer and read-only salvage"
@@ -46,48 +47,20 @@ libc = "=0.2.191"
 exclude = ["fuzz"]
 
 [[test]]
-name = "fixtures"
-path = "tests/fixtures.rs"
-required-features = ["test-support"]
+name = "integration"
+path = "tests/main.rs"
 
+# The fuzz watchdog can terminate the process and owns a global panic hook.
 [[test]]
-name = "primitives"
-path = "tests/primitives.rs"
+name = "fuzz_decoders"
+path = "tests/fuzz_decoders.rs"
 
+# macOS fixture tests run only after their dedicated reference images exist.
 [[test]]
-name = "salvage"
-path = "tests/salvage.rs"
-required-features = ["test-support"]
+name = "macos_fixtures"
+path = "tests/oracle/main.rs"
 
-[[test]]
-name = "conformance"
-path = "tests/conformance.rs"
-required-features = ["test-support"]
-
-[[test]]
-name = "macos_boot"
-path = "tests/oracle/boot.rs"
-
-[[test]]
-name = "macos_metadata"
-path = "tests/oracle/metadata.rs"
-
-[[test]]
-name = "macos_directory"
-path = "tests/oracle/directory.rs"
-
-[[test]]
-name = "macos_file"
-path = "tests/oracle/file.rs"
-
-[[test]]
-name = "macos_path"
-path = "tests/oracle/path.rs"
-
-[[test]]
-name = "macos_fuzz_seeds"
-path = "tests/oracle/fuzz_seeds.rs"
-
+# The writer and device phases use different image and device environments.
 [[test]]
 name = "macos_write"
 path = "tests/oracle/write.rs"
@@ -95,21 +68,6 @@ path = "tests/oracle/write.rs"
 [[test]]
 name = "macos_raw_write"
 path = "tests/oracle/raw_write.rs"
-
-[[test]]
-name = "cli"
-path = "tests/cli.rs"
-required-features = ["cli"]
-
-[[test]]
-name = "cli_write"
-path = "tests/cli_write.rs"
-required-features = ["cli"]
-
-[[test]]
-name = "macos_interfaces"
-path = "tests/oracle/interfaces.rs"
-required-features = ["cli"]
 
 [[test]]
 name = "macos_device"
@@ -134,11 +92,10 @@ inherits = "release"
 lto = false
 
 # No debug info in the dev profile, and so in the test profile, which
-# inherits it. The unit tier builds 25 test programs in the test profile
-# (`Running` lines in CI run 46193140417's unit log, whose `Finished` line
-# says `test` profile [unoptimized + debuginfo]), and each program carries
-# the DWARF of the whole crate and its dependencies, on a self-hosted runner
-# whose work volume is evicted past 10 GiB. It is set on dev, not on test
+# inherits it. Every test program the unit tier builds carries the DWARF of
+# the whole crate and its dependencies (25 programs in CI run 46193140417,
+# before the integration cases shared one), on a self-hosted runner whose
+# work volume is evicted past 10 GiB. It is set on dev, not on test
 # alone: `chore build` (`cargo build --all-targets`, the dev profile) builds
 # every test program before the tier, so the tier's log holds no compile,
 # and that holds only while the two profiles are the same. A panic still
@@ -149,21 +106,10 @@ lto = false
 [profile.dev]
 debug = false
 
+# wasm-bindgen-test uses a distinct target and runner.
 [[test]]
-name = "images"
-path = "tests/images.rs"
-
-[[test]]
-name = "exfatprogs"
-path = "tests/exfatprogs.rs"
-
-[[test]]
-name = "kernel"
-path = "tests/kernel.rs"
-
-[[test]]
-name = "third"
-path = "tests/third.rs"
+name = "wasm"
+path = "tests/wasm.rs"
 
 # The browser build's test (tests/wasm.rs, `chore test:wasm`) runs under
 # wasm-bindgen-test in Node. MIT/Apache-2.0, test-only, and only for the

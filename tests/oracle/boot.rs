@@ -1,18 +1,22 @@
 #![allow(deprecated)]
 
-#[path = "../support/mod.rs"]
-mod support;
+use crate::support;
 
-#[path = "../support/image.rs"]
-mod image_support;
+use crate::image_support;
 
+#[path = "mkfs.rs"]
 mod mkfs;
+#[path = "primitives.rs"]
 mod primitives;
+#[path = "salvage.rs"]
 mod salvage;
+#[path = "scale.rs"]
 mod scale;
+#[path = "windows.rs"]
 mod windows;
 
 #[cfg(feature = "test-support")]
+#[path = "fixtures.rs"]
 mod fixtures;
 
 use fs_exfat::{boot::BootRegions, device::Reader};

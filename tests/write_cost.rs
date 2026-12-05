@@ -4,8 +4,8 @@
 //! file's chain or the size of the directory it changes. Device reads are
 //! counted rather than timed, so the measure is exact on any host.
 
-mod compact_image;
-mod write_support;
+use crate::compact_image;
+use crate::write_support;
 
 use compact_image::CompactImage;
 use fs_core::{BlockDevice, BlockRead};

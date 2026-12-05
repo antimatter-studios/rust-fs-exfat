@@ -6,7 +6,7 @@ use fs_exfat::salvage::{
     EntrySetDetail, ExfatSalvage, Extent, ExtentWalk, Parent, Plan, PlanStep, TreeNode, WalkEnd,
 };
 
-mod support;
+use crate::support;
 
 #[test]
 fn legacy_exfat_adapter_preserves_walks_parents_and_errors() {

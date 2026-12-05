@@ -1,9 +1,8 @@
 //! The CLI's writing verbs, on a spec-built volume in a scratch file.
 
-mod write_support;
+use crate::write_support;
 
-#[path = "support/image.rs"]
-mod image_support;
+use crate::image_support;
 
 use serde_json::Value;
 use std::io::Write;

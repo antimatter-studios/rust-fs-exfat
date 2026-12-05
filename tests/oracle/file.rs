@@ -1,10 +1,8 @@
 #![allow(deprecated)]
 
-#[path = "../support/mod.rs"]
-mod support;
+use crate::support;
 
-#[path = "../support/image.rs"]
-mod image_support;
+use crate::image_support;
 
 use fs_core::BlockRead;
 use fs_exfat::directory::DirectoryEntry;

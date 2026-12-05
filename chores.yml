@@ -303,7 +303,7 @@ tasks:
     # add a result line. Round the line cap up to 590 and keep the byte cap.
     # CI runs `chore build` first, so the log holds no cold build.
     cmds:
-      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-skips --refuse-ignored unit unit 590 39300 -- bash -c "cargo test --locked --features cli,test-support --lib --test read_only --test boot --test metadata --test directory --test file --test timestamp --test path --test primitives --test salvage --test conformance --test capi --test check --test cli --test fuzz_decoders --test fixtures --test test_contract --test write --test capi_write --test write_files --test cli_write --test write_remove --test write_rename --test mkfs --test write_cost && cargo test --locked --all-features --doc"'
+      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-skips --refuse-ignored unit unit 590 39300 -- bash -c "cargo test --locked --features cli,test-support --lib --test integration --test fuzz_decoders -- --skip images:: --skip exfatprogs:: --skip kernel:: --skip third:: --skip old_api_compat:: && cargo test --locked --all-features --doc"'
       - bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored unit 150
   test:images:
     desc: 'The tests that read the kernel-made fixtures but need no VM: what a host without KVM can still run'
@@ -327,7 +327,7 @@ tasks:
     # FLOOR: eight tests, every one of them.
     cmds:
       - test-disks/build-fixtures.sh --check
-      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-skips --refuse-ignored images images 98 5100 -- cargo test --locked --profile test-opt --features cli,test-support --test images'
+      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-skips --refuse-ignored images images 98 5100 -- cargo test --locked --profile test-opt --features cli,test-support --test integration -- images::'
       - bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored images 8
   test:oracle:
     desc: 'exfatprogs judges every fixture: fsck.exfat -n and dump.exfat, every call made inside the harness VM'
@@ -365,7 +365,7 @@ tasks:
     cmds:
       - scripts/tools.sh --check
       - test-disks/build-fixtures.sh --check
-      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-skips --refuse-ignored oracle oracle 220 15550 -- scripts/test.sh --locked --profile test-opt --features cli,test-support --test exfatprogs -- --show-output'
+      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-skips --refuse-ignored oracle oracle 220 15550 -- scripts/test.sh --locked --profile test-opt --features cli,test-support --test integration -- exfatprogs:: --show-output'
       - bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored oracle 8
   test:kernel:
     desc: 'THE KERNEL is the judge: every fixture loop-mounted read-only and walked in the guest, against the strict reader and salvage'
@@ -394,7 +394,7 @@ tasks:
     cmds:
       - scripts/tools.sh --check
       - test-disks/build-fixtures.sh --check
-      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-skips --refuse-ignored kernel kernel 186 14150 -- scripts/test.sh --locked --profile test-opt --features cli,test-support --test kernel -- --show-output'
+      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-skips --refuse-ignored kernel kernel 186 14150 -- scripts/test.sh --locked --profile test-opt --features cli,test-support --test integration -- kernel:: --show-output'
       - bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored kernel 9
   test:third:
     desc: 'CROSS-VALIDATION: pinned guest-built relan/exfat checks fixtures and both write directions at both sector geometries'
@@ -418,7 +418,7 @@ tasks:
     cmds:
       - scripts/tools.sh --check
       - test-disks/build-fixtures.sh --check
-      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-skips --refuse-ignored third third 320 27000 -- scripts/test.sh --locked --profile test-opt --features cli,test-support --test third -- --show-output'
+      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-skips --refuse-ignored third third 320 27000 -- scripts/test.sh --locked --profile test-opt --features cli,test-support --test integration -- third:: --show-output'
       - bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored third 9
   test:oracle-macos:
     desc: 'macOS newfs_exfat, fsck_exfat -n and the read-only macOS driver, on a Mac host'

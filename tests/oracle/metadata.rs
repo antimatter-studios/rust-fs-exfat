@@ -1,10 +1,6 @@
 #![allow(deprecated)]
 
-#[path = "../support/mod.rs"]
-mod support;
-
-#[path = "../support/image.rs"]
-mod image_support;
+use crate::image_support;
 
 use fs_exfat::primitives::RawUpcaseTable;
 use fs_exfat::salvage::ExfatSalvage;

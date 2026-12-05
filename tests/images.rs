@@ -9,8 +9,7 @@
 
 #![allow(deprecated)]
 
-#[path = "fixture_support/mod.rs"]
-mod fixture_support;
+use crate::fixture_support;
 
 use fixture_support::{
     assert_same, fixture, images, kernel_listing, manifest, read_listing, salvage, strict_listing,

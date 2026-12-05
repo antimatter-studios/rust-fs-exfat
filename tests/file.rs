@@ -1,6 +1,6 @@
 #[path = "file/scale.rs"]
 mod scale;
-mod support;
+use crate::support;
 
 use fs_core::BlockRead;
 use fs_exfat::volume::Volume;

@@ -15,7 +15,7 @@ def check_rust(source):
     # including changes in the fixture producer and its failure cleanup.
     reviewed = {
         "f614533157bfa4def21b4139670159a4709d33f33fd94372e6c3d1305d73008b",  # tests/oracle/scale.rs
-        "a80532b0620d3661839bc50e5b26b0bfd439fd63141155d0d6abdb5f081b6207",  # tests/scale_support/mod.rs
+        "e0cc4e85f276ebfc2976a693a01186b2c5cece239e616c70f834ee6eb3c4ea3d",  # tests/scale_support/mod.rs
     }
     if hashlib.sha256(source.encode()).hexdigest() not in reviewed:
         refuse("the reviewed Rust private-image, attachment-receipt and ordinary-detach lifecycle must remain intact")
@@ -57,7 +57,7 @@ def check(source):
     windows_producer = '/usr/bin/python3 scripts/build-windows-oracle.py "$image" "$directory/reference-$sector.dmg" "$sector"'
     windows_attach = '/usr/bin/hdiutil attach -blocksize "$sector" -readonly -nobrowse -mountpoint "$directory/windows-mount-$sector" -plist "$image" > "$directory/attach.plist"'
     fixture_regular = '[ -f "$image" ] && [ ! -L "$image" ]'
-    fixture_test = 'EXFAT_ORACLE_DIR="$directory" cargo test --locked --features cli,test-support --test macos_boot --test macos_metadata --test macos_directory --test macos_file --test macos_path --test macos_interfaces --test macos_fuzz_seeds -- --nocapture'
+    fixture_test = 'EXFAT_ORACLE_DIR="$directory" cargo test --locked --features cli,test-support --test macos_fixtures -- --nocapture'
     fixture_attach = '/usr/bin/hdiutil attach -blocksize "$sector" -readonly -nomount -plist "$image" > "$directory/attach.plist"'
     written_binding = 'image="$directory/written-$sector.dmg"'
     written_producer = 'EXFAT_ORACLE_DIR="$directory" EXFAT_ORACLE_SECTOR="$sector" cargo test --locked --features cli,test-support --test macos_write -- --nocapture'

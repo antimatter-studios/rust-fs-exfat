@@ -37,19 +37,19 @@
 //! relan/exfat is GPL: built and run in the guest as an oracle, never linked
 //! and never read (AGENTS.md).
 
-mod allocation_support;
-#[path = "fixture_support/mod.rs"]
-mod fixture_support;
-#[path = "guest_support/mod.rs"]
-mod guest_support;
-#[path = "support/image.rs"]
-mod image_support;
+use crate::allocation_support;
+use crate::fixture_support;
+use crate::guest_support;
 #[path = "guest_support/relan_write.rs"]
 mod relan_write;
-#[path = "walk_support/mod.rs"]
-mod walk_support;
-#[path = "write_support/created.rs"]
-mod write_tree;
+use crate::walk_support;
+mod write_tree {
+    pub use crate::created::files_and_directories;
+    #[test]
+    fn the_guest_tree_producer_grows_directories_and_fragments_both_geometries() {
+        crate::created::the_guest_tree_producer_grows_directories_and_fragments_both_geometries();
+    }
+}
 
 use fixture_support::{fixture, images, manifest, strict_listing, Listing};
 use fs_exfat::interface::open_path;
