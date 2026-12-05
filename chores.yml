@@ -135,6 +135,34 @@ lifecycle:
     - '[ ! -x ../fs-linux-test-harness/scripts/vm.sh ] || ../fs-linux-test-harness/scripts/vm.sh reap'
 
 tasks:
+  prove:
+    desc: Run the Linux CI tiers in order and report every result with its log
+    cmds:
+      - >-
+        bash scripts/prove.sh
+        --not-covered "*-gate: GitHub runner selection"
+        --not-covered "changes: GitHub event and diff classification"
+        --not-covered "ci-ok: GitHub job aggregation"
+        --not-covered "oracle-macos: Apple tools and driver require macOS"
+        --not-covered "test-arm64: native arm64 coverage requires an arm64 Linux host"
+        build test:unit lint tools fixtures test:images test:oracle test:kernel
+        test:third test:vm test:package check:semver check:msrv tools:wasm
+        build:wasm test:wasm test:staged-cli check:provenance test:scripts check:image-safety
+
+  build:wasm:
+    desc: Warm the wasm32 test build before running its budgeted tier
+    cmds: ['cargo test --locked --target wasm32-unknown-unknown --test wasm --no-run']
+
+  test:staged-cli:
+    desc: Build and test the command-line tools from this checkout
+    cmds:
+      - task: cli:install
+      - 'PATH="$(scripts/cli-install.sh --print-bin-dir):$PATH" "{{.CHORE_EXE}}" test:cli'
+
+  check:image-safety:
+    desc: Check image safety independently of lint
+    cmds: ['bash scripts/test-image-safety.sh']
+
   siblings:
     desc: Check out the sibling repos this crate tests against, at their pinned refs
     # rust-fs-ext4's task. init + fetch-by-ref rather than clone: a ref may
