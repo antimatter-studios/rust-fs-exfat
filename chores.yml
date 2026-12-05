@@ -49,7 +49,7 @@ chore_min_version: 0.19.0
 #   third            fixtures, VM     tests on the host, relan/   test
 #                                     exfat built and run in the guest
 #   oracle-macos     a Mac            the host: macOS's own tools oracle-macos
-#   vm               fixtures, VM     everything, in the guest    suite-in-vm
+#   vm               fixtures, VM     everything, in the guest    local only
 #   fixtures         the VM           the guest                   fixtures
 #
 # WHERE THINGS RUN, and why.
@@ -571,12 +571,19 @@ tasks:
     # the tier measured 46 lines / 2,554 bytes before and 48 / 2,716
     # after. The cache PR budget of 55 / 3,150 leaves seven lines
     # and 434 bytes above the new measurement.
+    # tests/scripts/test-outcomes.sh adds its `== name` line and six fixed
+    # `ok` lines, 7 lines / 335 bytes, counted from its echo strings (its
+    # output is constant). On origin/main 59ab935 the tier measured 57
+    # lines / 3,124 bytes with it (Linux, 2026-12-04); 64 / 3,600 leaves
+    # seven lines and 476 bytes, the same room the cache guard left.
+    # The one-stream check of the guest suite adds one `ok` line: 58 /
+    # 3,195 measured the same way, which 64 / 3,600 still holds.
     cmds:
       - |
         set -eu
         # Several shell checks parse YAML; validate their shared Python dependency first.
         scripts/tools.sh --check >/dev/null
-        bash ../rust-fs-core/scripts/tier.sh --refuse-skips scripts scripts 55 3150 -- bash -c '
+        bash ../rust-fs-core/scripts/tier.sh --refuse-skips scripts scripts 64 3600 -- bash -c '
           set -eu
           for t in tests/scripts/*.sh; do
             echo "== $t"

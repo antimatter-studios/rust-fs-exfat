@@ -40,20 +40,15 @@ Every job in `.github/workflows/ci.yml` runs chore tasks, so a green local task 
 the same evidence as the job that runs it; the workflow's header names each job's
 tasks, and `ci-ok`, the one required check, fails when any job failed, was cancelled
 or was skipped. `unit` runs `chore test:unit` with no fixture images present, then
-`chore lint`; `vm` boots one harness guest on x86_64 KVM and uses it for every VM
-tier: it builds the kernel-made images and hands them on as an artifact, runs
-`chore test:oracle`, `chore test:kernel` and `chore test:third` with every Linux
-tool in the guest and the runner's own exfatprogs made unusable, then
-`chore test:vm`, so the VM setup is paid once per run, not three times;
-`images` runs `chore test:images` from that artifact; `test-arm64` runs
-lint, the unit tier and `chore test:images` on aarch64, which has no KVM;
-`oracle-macos` runs the unit, images and macOS oracle tiers; `package` runs `chore test:package`; `semver`, `msrv` and
-`provenance` run `chore check:semver`, `chore check:msrv` and
-`chore check:provenance`; `cli` runs `chore cli:install`, puts the staged tools first
-on PATH and runs `chore test:cli` against them as installed; `scripts` runs
-`chore test:scripts`, the shell tests in `tests/scripts/`, which hold the workflows to
-their headers. A job's tier logs are uploaded as `tier-logs-<job>` once its first
-tier has run.
+`chore lint`. The `vm` job builds the kernel-made images in one x86_64 KVM
+guest, publishes them as a sparse artifact and runs `chore test:oracle`,
+`chore test:kernel` and `chore test:third`. The runner's own exfatprogs is
+made unusable before the oracles run. `chore test:vm` stays available locally.
+The `images`, `test-arm64` and `oracle-macos` jobs verify and unpack the
+artifact before running `chore test:images`. The `checks` job runs MSRV,
+semver, packaging, Wasm, provenance and script checks as separate steps.
+The `cli` job installs the command-line tools and tests them as installed.
+Test jobs retain their tier logs and per-test outcome lists.
 
 The macOS job uses `tmp/target-worktree` as its Cargo target directory, so the
 unit tier also checks the longer executable paths used in local worktrees.
