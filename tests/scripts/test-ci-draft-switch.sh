@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The draft switch (the rollout of rust-fs-ext4#723): a draft pull request
-# takes no runner, and marking it ready for review starts its full pipeline.
+# takes no runner, and marking it ready for review starts its pipeline (the
+# full one when the diff touches code, the quick one for documentation).
 #
 # GitHub's default pull_request types are opened, synchronize and reopened, so
 # without ready_for_review a draft turned ready starts nothing. And GitHub

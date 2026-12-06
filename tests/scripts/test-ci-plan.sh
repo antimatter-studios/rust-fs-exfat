@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # The CI profile's plan and verdict, graded as a truth table.
 #
-# scripts/ci-plan.sh says which profile an event runs: a pull request runs
-# the quick one, unless its title starts "red:", and every other event the
-# full one. scripts/ci-ok.sh is the ci-ok verdict: it accepts a skipped job
-# only where that plan skipped it, and refuses a missing or invalid plan, a
-# missing job, and any failure or cancellation. Each row is pinned here so a
-# profile cannot quietly drop a leg.
+# scripts/ci-plan.sh says which profile an event runs: a ready pull request
+# runs the full pipeline when its diff touches code and the quick one when it
+# changes documentation alone, a "red:" pull request runs the full one
+# whatever it touches, and every other event the full one. scripts/ci-ok.sh
+# is the ci-ok verdict: it accepts a skipped job only where that plan
+# skipped it, and refuses a missing or invalid plan, a missing job, and any
+# failure or cancellation. Each row is pinned here so a profile cannot
+# quietly drop a leg.
 #
 # The job lists are read out of ci-ok.sh itself (ALL, FULL_ONLY, VM_ONLY), so
 # a job added there is graded here with no edit; tests/scripts/
@@ -77,24 +79,50 @@ expect() {
   fi
 }
 
-# only a pull request runs the quick profile
-got="$(bash "$PLAN" pull_request)" && [[ "$got" == quick ]] && ok || fail "pull_request planned '$got', want quick"
-for event in merge_group push workflow_dispatch workflow_call schedule release "" pull_request_target; do
-  got="$(bash "$PLAN" "$event")" && [[ "$got" == full ]] && ok ||
-    fail "event '$event' planned '$got', must run the full profile"
+# a ready pull request runs the profile its diff earns: full when it touches
+# code, quick when it changes documentation alone.
+for code in true false; do
+  want=full
+  [[ "$code" == false ]] && want=quick
+  got="$(bash "$PLAN" profile pull_request "" "$code")" && [[ "$got" == "$want" ]] && ok ||
+    fail "pull_request with code '$code' planned '$got', want $want"
+done
+for event in merge_group push workflow_dispatch workflow_call schedule release pull_request_target; do
+  for code in true false; do
+    got="$(bash "$PLAN" profile "$event" "" "$code")" && [[ "$got" == full ]] && ok ||
+      fail "event '$event' with code '$code' planned '$got', must run the full profile"
+  done
 done
 
 # a red: pull request runs the full profile: its run is the red evidence.
 # GitHub's startsWith, which keeps the run uncancelled, ignores case; so does
 # the plan.
 for title in "red: a kernel test fails" "red:" "Red: a capital" "RED: shouting"; do
-  got="$(bash "$PLAN" pull_request "$title")" && [[ "$got" == full ]] && ok ||
-    fail "pull_request titled '$title' planned '$got', want full"
+  for code in true false; do
+    got="$(bash "$PLAN" profile pull_request "$title" "$code")" && [[ "$got" == full ]] && ok ||
+      fail "pull_request titled '$title' with code '$code' planned '$got', want full"
+  done
 done
 for title in "" "fix: red: later" " red: a leading space" "redo: not red" "red a missing colon"; do
-  got="$(bash "$PLAN" pull_request "$title")" && [[ "$got" == quick ]] && ok ||
-    fail "pull_request titled '$title' planned '$got', want quick"
+  for code in true false; do
+    want=full
+    [[ "$code" == false ]] && want=quick
+    got="$(bash "$PLAN" profile pull_request "$title" "$code")" && [[ "$got" == "$want" ]] && ok ||
+      fail "pull_request titled '$title' with code '$code' planned '$got', want $want"
+  done
 done
+
+# a missing or invalid plan fails rather than guess
+plan_fails() {
+  local desc="$1"
+  shift
+  if bash "$PLAN" "$@" >/dev/null 2>&1; then fail "$desc must fail"; else ok; fi
+}
+plan_fails "a missing event" profile
+plan_fails "a missing title and code" profile pull_request
+plan_fails "a missing code" profile pull_request ""
+plan_fails "an invalid code answer" profile pull_request "" maybe
+plan_fails "an unknown subcommand" plan pull_request "" true
 
 # every planned outcome is green
 for profile in quick full; do
