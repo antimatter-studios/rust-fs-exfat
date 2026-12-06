@@ -39,7 +39,10 @@ profile boots 8 GiB. `tests/scripts/test-shared-guest.sh` holds both to it.
 Every job in `.github/workflows/ci.yml` runs chore tasks, so a green local task is
 the same evidence as the job that runs it; the workflow's header names each job's
 tasks, and `ci-ok`, the one required check, fails when any job failed, was cancelled
-or was skipped. `unit` runs `chore test:unit` with no fixture images present, then
+or was skipped. A ready pull request whose diff changes only documentation runs
+the quick profile -- `changes`, `unit`, `checks` and `image-safety` -- and the
+VM, fixture, arm64, macOS and installed-tools jobs are skipped; any diff that
+touches code runs the full pipeline, as the merge queue and a push to main do. `unit` runs `chore test:unit` with no fixture images present, then
 `chore lint`. The `vm` job builds the kernel-made images in one x86_64 KVM
 guest, publishes them as a sparse artifact and runs `chore test:oracle`,
 `chore test:kernel` and `chore test:third`. The runner's own exfatprogs is

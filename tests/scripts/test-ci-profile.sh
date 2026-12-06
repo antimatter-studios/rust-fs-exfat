@@ -129,14 +129,50 @@ else:
     script = open(os.path.join(root, "scripts/ci-ok.sh")).read()
     m = re.search(r'^all="([^"]*)"$', script, re.M)
     listed = sorted((m.group(1) if m else "").split())
-    judged = sorted(j for j in needs if j not in non_gating)
-    if non_gating != ["ci-ok-gate"]:
-        problems.append(f"CI_GATE_NON_GATING must be exactly ci-ok-gate, not {non_gating}")
+    gated = re.search(r'^full_only="([^"]*)"$', script, re.M)
+    gated = set((gated.group(1) if gated else "").split())
+    # The shared checker is told the plan-gated jobs are conditional on
+    # purpose; ci-ok still judges them, and accepts a skip only where the
+    # plan made one.
+    if sorted(non_gating) != sorted(gated | {"ci-ok-gate"}):
+        problems.append(f"CI_GATE_NON_GATING must be the full-only jobs and ci-ok-gate, "
+                        f"not {sorted(non_gating)}")
+    judged = sorted(j for j in needs if j != "ci-ok-gate")
     if listed != judged:
         problems.append(f"scripts/ci-ok.sh judges {listed}, but ci-ok needs {judged} (besides {non_gating})")
     text = yaml.safe_dump(steps(ok))
     if not re.search(r"(?i)tojson\(\s*needs\s*\)", text) or "scripts/ci-ok.sh" not in text:
         problems.append("ci-ok does not hand toJSON(needs) to scripts/ci-ok.sh")
+
+# The quick profile is a ready pull request's documentation-only diff. The
+# jobs that need the VM, the fixtures, an arm64 or macOS runner or the
+# installed tools are skipped there, and their gates with them, so each
+# carries `... && needs.changes.outputs.profile == 'full'`. Every other job
+# runs in both profiles, and a job that is gated must also need the job that
+# computed the plan.
+plan_script = open(os.path.join(root, "scripts/ci-ok.sh")).read()
+m = re.search(r'^full_only="([^"]*)"$', plan_script, re.M)
+if not m:
+    problems.append("scripts/ci-ok.sh has no full_only=\"...\" list")
+else:
+    full_only = set(m.group(1).split())
+    want = ("(github.event_name != 'pull_request' || !github.event.pull_request.draft) "
+            "&& needs.changes.outputs.profile == 'full'")
+    if not full_only:
+        problems.append("scripts/ci-ok.sh lists no full-only job")
+    for name in sorted(full_only - set(jobs)):
+        problems.append(f"scripts/ci-ok.sh accepts a skipped `{name}`, which is not a job")
+    for name, job in jobs.items():
+        condition = str(job.get("if", ""))
+        if name in full_only:
+            if condition.strip() != want:
+                problems.append(f"{name} must skip on the quick profile with `if: {want}`")
+            needs = job.get("needs") or []
+            needs = [needs] if isinstance(needs, str) else needs
+            if "changes" not in needs:
+                problems.append(f"{name} is gated on the plan but does not need changes")
+        elif "needs.changes.outputs.profile" in condition:
+            problems.append(f"{name} is not full-only but is gated on the plan")
 
 # Runner routing: every job takes its runner from its own gate job,
 # `<job>-gate`, which asks the runner gate for a class. The gate has the job's

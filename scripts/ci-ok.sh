@@ -4,15 +4,17 @@
 #
 # Fails on a missing or invalid plan, on a needed job that is absent, and on
 # any job that failed, was cancelled, or was skipped where the plan did not
-# skip it. A skip is accepted only for a full-only job under the quick
-# profile, or for a VM job when the change is documentation alone.
+# skip it. A skip is accepted only for a FULL_ONLY job under the quick
+# profile, which is the profile a ready pull request gets when its diff
+# changes only documentation.
 #
 # ALL names every job in ci.yml but ci-ok itself and ci-ok-gate (which only
 # picks ci-ok's runner, and is CI_GATE_NON_GATING in ci.yml). Each job's -gate
 # job is judged with it, so a gate that failed or was skipped fails the run; tests/scripts/
-# test-ci-profile.sh fails when it and ci-ok's `needs:` differ. The VM jobs
-# join FULL_ONLY and VM_ONLY when they are gated on the plan (#120-#126);
-# until then nothing may be skipped.
+# test-ci-profile.sh fails when it and ci-ok's `needs:` differ. FULL_ONLY is
+# the jobs that need the VM, the fixtures, an arm64 or macOS runner, or the
+# installed tools; their gates carry the same `if`, so both are skipped on the
+# quick profile.
 set -uo pipefail
 
 case "${CANCELLED-false}" in
@@ -22,7 +24,7 @@ case "${CANCELLED-false}" in
 esac
 
 all="changes-gate changes unit-gate unit vm-gate vm guest-smoke-gate guest-smoke images-gate images test-arm64-gate test-arm64 oracle-macos-gate oracle-macos cli-gate cli checks-gate checks image-safety-gate image-safety"
-full_only=" "
+full_only="vm-gate vm guest-smoke-gate guest-smoke images-gate images test-arm64-gate test-arm64 oracle-macos-gate oracle-macos cli-gate cli"
 vm_only=" "
 
 profile="${PROFILE:-}"
@@ -40,8 +42,8 @@ for job in $all; do
   case "$r" in
     success) ;;
     skipped)
-      if [ "$job" != changes ] && [ "$profile" = quick ] && [[ "$full_only" == *" $job "* ]]; then :
-      elif [ "$code" = false ] && [[ "$vm_only" == *" $job "* ]]; then :
+      if [ "$job" != changes ] && [ "$profile" = quick ] && [[ " $full_only " == *" $job "* ]]; then :
+      elif [ "$code" = false ] && [[ " $vm_only " == *" $job "* ]]; then :
       else bad+=("$job"); fi ;;
     *) bad+=("$job") ;;
   esac

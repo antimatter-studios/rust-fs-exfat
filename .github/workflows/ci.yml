@@ -5,13 +5,14 @@ name: ci
 # template, the VM half included: fixtures built in the harness guest, the
 # Linux oracles called in the same guest.
 #
-#   changes       which profile this event runs (scripts/ci-plan.sh: quick
-#                 for a pull request, full for a "red:" one and for
-#                 everything else) and whether the change is more than
-#                 documentation (rust-fs-core's code-changed.sh). Every job
-#                 here runs in both profiles today; the VM jobs will be
-#                 gated on the plan, and ci-ok accepts their skip only where
-#                 it made one.
+#   changes       which profile this event runs (scripts/ci-plan.sh: full
+#                 for a ready pull request whose diff touches code and for a
+#                 "red:" one, quick for a documentation-only diff, and full
+#                 for everything else) and whether the change is more than
+#                 documentation (rust-fs-core's code-changed.sh). The jobs
+#                 that need the VM, the fixtures, an arm64 or macOS runner
+#                 or the installed tools are gated on the plan, and ci-ok
+#                 accepts their skip only where it made one.
 #   unit          `chore test:unit` on a runner with NO fixtures: the tests
 #                 that need no tool, no fixture image and no VM, in the
 #                 debug profile that traps an arithmetic overflow. That the
@@ -131,7 +132,11 @@ env:
   FLTH_SHARED_MEMORY: 2G
   # ci-ok-gate only picks ci-ok's runner and carries `if: always()` like ci-ok;
   # it is not a job whose result the aggregate judges.
-  CI_GATE_NON_GATING: ci-ok-gate
+  # The jobs the plan may skip on the quick profile, and their gates with
+  # them: rust-fs-core's ci-gate is told they are conditional on purpose.
+  # ci-ok still judges every one of them, and accepts a skip only where the
+  # plan made one.
+  CI_GATE_NON_GATING: "vm-gate vm guest-smoke-gate guest-smoke images-gate images test-arm64-gate test-arm64 oracle-macos-gate oracle-macos cli-gate cli ci-ok-gate"
 
 jobs:
   changes-gate:
@@ -168,16 +173,6 @@ jobs:
           ref: e033ec9ced4089707fbba0c38d8b19d2d8ae43f0
           persist-credentials: false
           path: rust-fs-core
-      - name: Plan the profile
-        id: plan
-        env:
-          EVENT: ${{ github.event_name }}
-          TITLE: ${{ github.event.pull_request.title }}
-        run: |
-          set -euo pipefail
-          profile="$(bash scripts/ci-plan.sh "$EVENT" "$TITLE")"
-          echo "profile=$profile ($EVENT)"
-          echo "profile=$profile" >> "$GITHUB_OUTPUT"
       - name: Classify the change
         id: c
         env:
@@ -212,6 +207,20 @@ jobs:
           fi
           echo "code=$code ($EVENT${range:+ $range})"
           echo "code=$code" >> "$GITHUB_OUTPUT"
+      # AFTER the classification: a ready pull request's diff decides whether
+      # it runs the full pipeline (it touches code) or the quick one (only
+      # documentation), and a "red:" title runs the full one either way.
+      - name: Plan the profile
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          TITLE: ${{ github.event.pull_request.title }}
+          CODE: ${{ steps.c.outputs.code }}
+        run: |
+          set -euo pipefail
+          profile="$(bash scripts/ci-plan.sh profile "$EVENT" "$TITLE" "$CODE")"
+          echo "profile=$profile ($EVENT, code=$CODE)"
+          echo "profile=$profile" >> "$GITHUB_OUTPUT"
 
   unit-gate:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -328,7 +337,8 @@ jobs:
           if-no-files-found: error
 
   vm-gate:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
+    needs: changes
     runs-on: antimatter-vps-gate
     defaults:
       run:
@@ -341,7 +351,7 @@ jobs:
         run: runner-gate pick linux-x64-kvm
 
   vm:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
     # ONE HARNESS GUEST FOR EVERY VM TIER. The fixtures, the Linux oracles
     # previously ran in separate jobs, and each paid the whole VM
     # setup again: QEMU and Vagrant on the runner, the box, the guest's boot
@@ -362,7 +372,7 @@ jobs:
     #              made unusable first, so a test that ran a tool on the host
     #              would fail here as well as in tests/test_contract.rs.
     name: vm (fixtures and Linux oracles in one guest, x86_64 KVM)
-    needs: vm-gate
+    needs: [changes, vm-gate]
     runs-on: ${{ needs.vm-gate.outputs.runner }}
     timeout-minutes: 180
     steps:
@@ -485,7 +495,8 @@ jobs:
           if-no-files-found: error
 
   guest-smoke-gate:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
+    needs: changes
     runs-on: antimatter-vps-gate
     defaults:
       run:
@@ -498,7 +509,7 @@ jobs:
         run: runner-gate pick linux-x64-kvm
 
   guest-smoke:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
     # THE IN-GUEST PATH, WITHOUT THE SUITE. `chore test:vm` compiled and ran
     # every Linux tier a second time inside the guest, and every one of those
     # tests already runs in the jobs here: the second run found nothing and
@@ -507,7 +518,7 @@ jobs:
     # answers, a loop device can be made and an exit status comes back --
     # and scripts/guest-smoke.sh checks exactly that.
     name: guest smoke (the guest boots and the guest tooling answers)
-    needs: guest-smoke-gate
+    needs: [changes, guest-smoke-gate]
     runs-on: ${{ needs.guest-smoke-gate.outputs.runner }}
     timeout-minutes: 30
     steps:
@@ -553,7 +564,8 @@ jobs:
           if-no-files-found: error
 
   images-gate:
-    needs: vm
+    needs: [changes, vm]
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
     runs-on: antimatter-vps-gate
     defaults:
       run:
@@ -571,7 +583,8 @@ jobs:
     # artifact present. No VM and no exfatprogs; test-arm64 and oracle-macos
     # run the same tier on their architectures.
     name: images (x86_64, fixtures artifact, no VM)
-    needs: [vm, images-gate]
+    needs: [changes, vm, images-gate]
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
     runs-on: ${{ needs.images-gate.outputs.runner }}
     timeout-minutes: 30
     steps:
@@ -644,7 +657,8 @@ jobs:
           if-no-files-found: error
 
   test-arm64-gate:
-    needs: vm
+    needs: [changes, vm]
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
     runs-on: antimatter-vps-gate
     defaults:
       run:
@@ -660,7 +674,8 @@ jobs:
     name: test (aarch64, no KVM on this runner)
     # No KVM, so no VM: lint, the unit tier, and test:images over the
     # fixtures artifact (#122).
-    needs: [vm, test-arm64-gate]
+    needs: [changes, vm, test-arm64-gate]
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
     runs-on: ${{ needs.test-arm64-gate.outputs.runner }}
     timeout-minutes: 30
     steps:
@@ -751,7 +766,8 @@ jobs:
           if-no-files-found: error
 
   oracle-macos-gate:
-    needs: vm
+    needs: [changes, vm]
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
     runs-on: antimatter-vps-gate
     defaults:
       run:
@@ -766,7 +782,8 @@ jobs:
   oracle-macos:
     name: oracle-macos (macOS newfs_exfat, fsck_exfat and driver)
     # test:images runs here too (#122): the fixtures read on macOS.
-    needs: [vm, oracle-macos-gate]
+    needs: [changes, vm, oracle-macos-gate]
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
     runs-on: ${{ needs.oracle-macos-gate.outputs.runner }}
     timeout-minutes: 45
     env:
@@ -1043,7 +1060,8 @@ jobs:
           if [ -n "$bad" ]; then echo "::error::checks not green:$bad"; exit 1; fi
 
   cli-gate:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
+    needs: changes
     runs-on: antimatter-vps-gate
     defaults:
       run:
@@ -1056,9 +1074,9 @@ jobs:
         run: runner-gate pick linux-x64
 
   cli:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
     name: cli (the installed tools, on PATH)
-    needs: cli-gate
+    needs: [changes, cli-gate]
     runs-on: ${{ needs.cli-gate.outputs.runner }}
     timeout-minutes: 30
     steps:
