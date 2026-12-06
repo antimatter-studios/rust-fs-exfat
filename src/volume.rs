@@ -1,4 +1,5 @@
 use crate::boot::{BootRegions, BootSector};
+use crate::cluster_list::ClusterList;
 use crate::device::Reader;
 use crate::directory::{self, DirectoryEntry, Stream};
 use crate::file::File;
@@ -27,7 +28,7 @@ impl Default for ReadLimits {
 
 pub(crate) enum StreamClusters {
     Contiguous(Range<u32>),
-    Fat(Vec<u32>),
+    Fat(ClusterList),
 }
 
 impl StreamClusters {
@@ -44,16 +45,16 @@ impl StreamClusters {
                 .ok()
                 .and_then(|index| range.start.checked_add(index))
                 .filter(|cluster| *cluster < range.end),
-            Self::Fat(clusters) => clusters.get(index).copied(),
+            Self::Fat(clusters) => clusters.get(index),
         }
     }
 
     fn iter(&self) -> impl Iterator<Item = u32> + '_ {
         let (range, clusters) = match self {
-            Self::Contiguous(range) => (range.clone(), [].as_slice()),
-            Self::Fat(clusters) => (0..0, clusters.as_slice()),
+            Self::Contiguous(range) => (range.clone(), None),
+            Self::Fat(clusters) => (0..0, Some(clusters.iter())),
         };
-        range.chain(clusters.iter().copied())
+        range.chain(clusters.into_iter().flatten())
     }
 }
 
@@ -205,7 +206,25 @@ impl<Device: BlockRead> Volume<Device> {
             if count > self.limits.max_metadata_bytes / size_of::<u32>() {
                 return Err(Error::Unsupported("chain exceeds memory budget"));
             }
-            StreamClusters::Fat(self.cluster_chain(stream.first_cluster)?)
+            let maximum = self.limits.max_metadata_bytes / size_of::<u32>();
+            let mut clusters = ClusterList::new(maximum.min(self.limits.max_chain_clusters));
+            walk_chain(
+                &self.reader,
+                &self.boot,
+                stream.first_cluster,
+                self.limits,
+                |cluster| {
+                    clusters
+                        .push(cluster)
+                        .map_err(|_| Error::Unsupported("chain allocation failed"))
+                },
+            )?;
+            for cluster in clusters.iter() {
+                if !self.bitmap.allocated(cluster)? {
+                    return Err(Error::Invalid("chain uses a free cluster"));
+                }
+            }
+            StreamClusters::Fat(clusters)
         };
         if clusters.len() != count {
             return Err(Error::Invalid(
@@ -234,6 +253,11 @@ impl<Device: BlockRead> Volume<Device> {
 
     pub(crate) fn is_system_cluster(&self, cluster: u32) -> bool {
         self.system_clusters.contains(&cluster)
+    }
+
+    /// Adds a cluster to the system clusters, and reports whether it was new.
+    pub(crate) fn add_system_cluster(&mut self, cluster: u32) -> bool {
+        self.system_clusters.insert(cluster)
     }
 
     /// Reads the root directory again after a writer changed it, and checks
@@ -293,6 +317,35 @@ fn chain<Device: BlockRead>(
 ) -> Result<Vec<u32>> {
     let mut clusters = Vec::new();
     let maximum = limits.max_metadata_bytes / size_of::<u32>();
+    walk_chain(reader, boot, first, limits, |cluster| {
+        if clusters.len() == clusters.capacity() {
+            let capacity = clusters
+                .capacity()
+                .saturating_mul(2)
+                .max(64)
+                .min(maximum)
+                .min(limits.max_chain_clusters);
+            clusters
+                .try_reserve_exact(capacity - clusters.len())
+                .map_err(|_| Error::Unsupported("chain allocation failed"))?;
+        }
+        clusters.push(cluster);
+        Ok(())
+    })?;
+    Ok(clusters)
+}
+
+/// Gives each cluster of the chain at `first` to `found`, in order, up to its
+/// end.
+fn walk_chain<Device: BlockRead>(
+    reader: &Reader<Device>,
+    boot: &BootSector,
+    first: u32,
+    limits: ReadLimits,
+    mut found: impl FnMut(u32) -> Result<()>,
+) -> Result<()> {
+    let maximum = limits.max_metadata_bytes / size_of::<u32>();
+    let mut count = 0usize;
     // Brent's cycle detection keeps constant space; walk_fat_chain's visited set would not.
     let mut checkpoint = first;
     let mut power = 1usize;
@@ -305,27 +358,17 @@ fn chain<Device: BlockRead>(
                 if !position.valid {
                     return Err(Error::Invalid("cluster outside heap"));
                 }
-                if clusters.len() >= limits.max_chain_clusters {
+                if count >= limits.max_chain_clusters {
                     return Err(Error::Unsupported("chain exceeds read limits"));
                 }
-                if clusters.len() >= maximum {
+                if count >= maximum {
                     return Err(Error::Unsupported("chain exceeds memory budget"));
                 }
-                if clusters.len() == clusters.capacity() {
-                    let capacity = clusters
-                        .capacity()
-                        .saturating_mul(2)
-                        .max(64)
-                        .min(maximum)
-                        .min(limits.max_chain_clusters);
-                    clusters
-                        .try_reserve_exact(capacity - clusters.len())
-                        .map_err(|_| Error::Unsupported("chain allocation failed"))?;
-                }
-                clusters.push(position.cluster);
+                found(position.cluster)?;
+                count += 1;
             }
             FatChainStep::Entry { entry, .. } => match FatEntry::from_report(entry)? {
-                FatEntry::End => return Ok(clusters),
+                FatEntry::End => return Ok(()),
                 FatEntry::Next(next) => {
                     distance += 1;
                     if next == checkpoint {

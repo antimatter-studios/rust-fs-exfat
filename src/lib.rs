@@ -43,6 +43,7 @@ pub mod capi;
 pub mod check;
 #[cfg(feature = "cli")]
 pub mod cli;
+mod cluster_list;
 #[cfg(feature = "test-support")]
 pub mod conformance;
 pub mod device;
@@ -61,5 +62,7 @@ pub mod salvage;
 pub mod timestamp;
 pub mod volume;
 pub mod write;
+#[cfg(any(unix, windows))]
+mod write_claim;
 
 pub use error::{Error, Result};

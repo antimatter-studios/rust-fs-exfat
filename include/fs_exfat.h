@@ -111,6 +111,14 @@ typedef struct {
     const char *label;         /* UTF-8, at most 11 UTF-16 units; NULL: no label entry */
 } fs_exfat_format_options;
 
+/* Formats the file or device at `path`. A path in use (mounted, attached to a
+ * loop device, held by the kernel, locked), or whose use cannot be found out, is
+ * refused with EBUSY and nothing is written. An image that cannot be locked is
+ * formatted all the same. Not seen: another computer using the same disk, and a
+ * program that takes no file lock on an image. ON WINDOWS, AND ON A UNIX THAT IS
+ * NOT LINUX OR MACOS, A DISK OR A VOLUME IS NOT CHECKED: the caller must know that
+ * nothing uses it. The callback form has no path to ask about: THE CALLER MUST
+ * KNOW THAT NOTHING ELSE USES THE DEVICE. */
 int fs_exfat_mkfs(const char *path, const fs_exfat_format_options *);
 int fs_exfat_mkfs_with_callbacks(const fs_exfat_rw_callbacks *, const fs_exfat_format_options *);
 

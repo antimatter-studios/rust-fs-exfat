@@ -613,10 +613,19 @@ pub fn format(device: &dyn BlockDevice, options: &FormatOptions) -> Result<Layou
         None => available,
     };
     let mut layout = plan(volume_bytes, options)?;
+    // A device whose blocks are larger than the sector takes no single
+    // sector. It says so here, before the old volume is gone.
+    let sector = layout.bytes_per_sector();
+    if let Err(fs_core::Error::Io(error)) = device.read_at(sector, &mut vec![0; sector as usize]) {
+        if error.kind() == std::io::ErrorKind::InvalidInput {
+            return Err(invalid(format!(
+                "the device takes no transfers of {sector} bytes"
+            )));
+        }
+    }
     let oem = existing_oem_parameters(device);
     layout.oem_parameters_preserved = oem.is_some();
     let region = boot_region(&layout, &oem.unwrap_or([0; OEM_PARAMETERS_BYTES]));
-    let sector = layout.bytes_per_sector();
     let cluster = layout.cluster_size();
 
     let fat = fat_head(&layout);
