@@ -1,2 +1,21 @@
+# .github-guard — the declarations github-guard reads (see the github-guard skill:
+# https://github.com/antimatter-studios/agent-skills/blob/main/.claude/skills/github-guard/README.md).
+# git-config format: check it with `git config -f .github-guard --list`, and
+# double-quote any value containing # or ;.
+#
+# Required status checks for main. A declaration beats discovery exactly: this
+# file is read from the default branch on the server, never the working tree, so a
+# contributor's branch cannot unprotect main merely by being checked out while
+# someone commits.
+#
+#   ci-ok   ci.yml: the one always-run gate. It fails when any job it needs
+#           failed, was cancelled or was skipped: the unit tier with no fixtures,
+#           the exfatprogs oracles, the fixtures built in the fs-linux-test-harness
+#           VM, and the whole Linux suite (lint, unit, fixtures, images) on
+#           x86_64 and aarch64.
+#
+# Requiring the gate rather than each job means a job can be renamed, split or
+# made conditional without leaving a required check that never reports, which
+# would block every pull request with nothing to point at.
 [checks]
-    required = ci-ok
+	required = ci-ok
