@@ -12,6 +12,14 @@
 # and workflow_dispatch runs, and the ci-ok they report, are unchanged. A
 # workflow that runs only when a pull request closes takes no runner while it
 # is a draft, so it is left alone.
+#
+# The switch back is converted_to_draft, which the default types leave out
+# too: without it, turning a pull request back into a draft starts nothing
+# and the run before it keeps its runners until it ends. Listed, it starts a
+# run the same guard skips, holding the same concurrency group -- the action
+# does not enter the group -- so the skipped run cancels the one it
+# supersedes, and a red: pull request, whose group never cancels, keeps its
+# run as its evidence.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 python3 - "$ROOT" <<'PY'
@@ -21,7 +29,7 @@ from pathlib import Path
 import yaml
 
 READY_PR = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
-TYPES = ("opened", "synchronize", "reopened", "ready_for_review")
+TYPES = ("opened", "synchronize", "reopened", "ready_for_review", "converted_to_draft")
 OVERRIDES = ("always()", "cancelled()", "failure()", "success()")
 
 failures = []

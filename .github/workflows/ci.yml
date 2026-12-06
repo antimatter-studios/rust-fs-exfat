@@ -87,8 +87,20 @@ on:
   # NO BRANCH FILTER ON PULL REQUESTS. Every pull request here is a layer of
   # one stack, based on the layer below it, not on main; with `branches:
   # [main]` every layer but the bottom one would run nothing.
+  #
+  # THE DRAFT SWITCH (the rollout of rust-fs-ext4#723). A draft takes no
+  # runner, and marking it ready for review starts the pipeline: GitHub's
+  # default types leave ready_for_review out, so every job that could take
+  # a runner alone carries the guard below, which is false on a draft.
+  # converted_to_draft is listed for the other direction: without it,
+  # turning a pull request back into a draft starts nothing, and the run
+  # before it keeps its runners until it ends. Listed, that switch starts
+  # a run the same guard skips, in the concurrency group the run it
+  # supersedes holds (the action does not enter the group), so the skipped
+  # run cancels it. A red: pull request's group never cancels, so its run
+  # stays as the evidence it is.
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   # The merge queue's run: main plus the queued pull requests, the run that
   # decides whether they land. The queue reads ci-ok only from a workflow
   # that triggers here.
