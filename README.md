@@ -405,16 +405,20 @@ guest, a Debian 12 VM that `scripts/vm-setup.sh` provisions.
 | `chore test:kernel` | the VM | the Linux kernel loop-mounts every fixture read-only, and its walk agrees with the strict reader on every path, size, attribute, time and SHA-256; salvage rebuilds every file it reads; the kernel writes files and a directory to this crate's newly formatted volumes, then exfatprogs and this crate check them and the strict reader returns every byte |
 | `chore test:third` | the VM | pinned relan/exfat reads every fixture and this crate's writes; this crate reads relan's writes, comparing complete trees, hashes and supported metadata at both sector sizes |
 | `chore test:oracle-macos` | a Mac | macOS `newfs_exfat`, `fsck_exfat -n` and the read-only macOS driver on newly created images |
-| `chore test:vm` | the VM | every Linux tier above, compiled and run inside the guest |
+| `chore test:vm` | the VM | every Linux tier above, compiled and run inside the guest; a developer's own run, not a CI job |
 | `chore test:package`, `chore test:scripts` | nothing | the packaged crate, and the repository's own shell scripts |
 
 `chore test` runs everything: on Linux natively (`test:native`), with each
 exfatprogs, kernel and relan/exfat call made in the guest; on a Mac, `test:vm` for
 the Linux tiers, then the macOS oracle and the host-only tiers. In CI, one
 `vm` job on x86_64 KVM builds the fixtures, publishes the sparse artifact and
-runs the Linux oracles. The other CI jobs already cover the tests in
-`chore test:vm`, which remains available for local runs. `test:images` also
-runs on aarch64 Linux and macOS runners.
+runs the Linux oracles. `test:images` also runs on aarch64 Linux and macOS
+runners.
+
+CI does not run the in-guest suite (`chore test:vm`): every test it runs
+already runs in CI's own jobs, so a second in-guest run repeated them. Its
+`guest-smoke` job boots the guest and checks that the guest tooling answers,
+and a developer on a Mac runs the whole suite in the guest themselves.
 
 Tests never silently skip: a missing fixture, tool or VM fails, naming the task
 that provides it. Test output is retained in `tmp/logs/`, through rust-fs-core's

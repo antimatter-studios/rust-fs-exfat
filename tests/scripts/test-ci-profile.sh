@@ -143,7 +143,7 @@ else:
 # `needs` and `if`, and the job reads needs.<job>-gate.outputs.runner.
 classes = {
     "changes": "linux-x64", "unit": "linux-x64", "vm": "linux-x64-kvm",
-    "images": "linux-x64",
+    "guest-smoke": "linux-x64-kvm", "images": "linux-x64",
     "test-arm64": "linux-arm64", "oracle-macos": "macos-arm64", "checks": "linux-x64",
     "cli": "linux-x64", "image-safety": "linux-x64", "ci-ok": "linux-x64",
 }
@@ -276,6 +276,7 @@ required = {
     "test-arm64": ["lint", "build", "test:unit", "test:images"],
     "oracle-macos": ["build", "test:unit", "test:images", "test:oracle-macos"],
     "vm": ["siblings", "tools", "fixtures", "test:oracle", "test:kernel", "test:third"],
+    "guest-smoke": ["siblings"],
     "checks": [t for ts in CHECKS.values() for t in ts],
     "cli": ["cli:install", "test:cli"],
 }
@@ -386,6 +387,28 @@ for wf, doc in workflows.items():
         uploads = [i for i, s in enumerate(st)
                    if "upload-artifact" in str(s.get("uses", ""))
                    and "tmp/logs" in str((s.get("with") or {}).get("path", ""))]
+        # The guest smoke writes its log from a script, not from a chore
+        # tier: its upload still has to wait for that step and keep the log.
+        smoke_at = next((i for i, s in enumerate(st)
+                         if s.get("run", "").strip() == "bash scripts/guest-smoke.sh"), None)
+        if jname == "guest-smoke":
+            if smoke_at is None:
+                problems.append(f"{wf} {jname}: no step runs scripts/guest-smoke.sh")
+                continue
+            if not uploads:
+                problems.append(f"{wf} {jname} runs the guest smoke and keeps no log")
+            for i in uploads:
+                s = st[i]
+                cond = re.sub(r"\s+", "", str(s.get("if", "")).replace("${{", "").replace("}}", ""))
+                if cond != "always()":
+                    problems.append(f"{wf} {jname}: the smoke's log upload runs on `{s.get('if')}`, not `always()`")
+                if smoke_at > i:
+                    problems.append(f"{wf} {jname}: the smoke's log upload comes before the smoke")
+                w = s.get("with") or {}
+                if w.get("if-no-files-found") != "error" or w.get("name") != f"tier-logs-{jname}":
+                    problems.append(f"{wf} {jname}: the smoke's log is not uploaded as tier-logs-{jname} "
+                                    "refusing an empty path")
+            continue
         # A job runs one tier, id `tier`; the `checks` job runs several, each under its own id.
         tier_ids = ["package", "semver", "wasm", "scripts"] if jname == "checks" else ["tier"]
         tier_at = ids.index("tier") if "tier" in ids else None
@@ -443,6 +466,21 @@ for workflow in workflows.values():
     for job in workflow.get("jobs", {}).values():
         if any("test:vm" in chore_tasks(step.get("run")) for step in steps(job)):
             problems.append("chore test:vm is reserved for local runs")
+# THE IN-GUEST PATH IS STILL CHECKED, WITHOUT THE SUITE. The guest suite left
+# CI because its tests repeat the jobs above; `guest-smoke` is what is left: one
+# boot and the repository's guest tooling answering.
+smoke_steps = steps(jobs.get("guest-smoke", {}))
+if not any(s.get("run", "").strip() == "bash scripts/guest-smoke.sh" for s in smoke_steps):
+    problems.append("the guest-smoke job must run scripts/guest-smoke.sh, which boots the guest "
+                    "and fails naming the check that stopped answering")
+if not os.access(os.path.join(root, "scripts/guest-smoke.sh"), os.X_OK):
+    problems.append("scripts/guest-smoke.sh must exist and be executable")
+if jobs.get("guest-smoke", {}).get("name", "") != "guest smoke (the guest boots and the guest tooling answers)":
+    problems.append("the guest-smoke job must name what it checks")
+for task in ("test:vm",):
+    if any(task in chore_tasks(step.get("run")) for step in smoke_steps):
+        problems.append("the guest-smoke job must not run `chore test:vm`: the suite in the guest "
+                        "repeats every test the jobs above run")
 if set(triggers(fuzz)) - {"schedule", "workflow_dispatch"}:
     problems.append("fuzz.yml runs on more than its schedule and dispatch: a fresh finding "
                     "would fail an unrelated pull request")

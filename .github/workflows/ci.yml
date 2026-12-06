@@ -21,6 +21,14 @@ name: ci
 #                 cold build.)
 #   vm            builds the sparse fixture artifact and runs the Linux
 #                 oracles in one KVM guest.
+#   guest-smoke   the harness guest boots and this repository's guest tooling
+#                 answers: its tools are installed, the share is writable, a
+#                 loop device can be allocated and a command's exit status
+#                 comes back. The whole suite is NOT compiled and run in the
+#                 guest (`chore test:vm`): every test it runs already runs
+#                 in the jobs here, so a second in-guest run repeated them.
+#                 A developer on a Mac runs that suite themselves, and this
+#                 job is what notices the in-guest path itself rotting.
 #   images        reads the fixtures artifact against the kernel listings.
 #   test-arm64    aarch64 matters on its own (c_char is unsigned there, and
 #                 Apple Silicon hosts run on it) but GitHub's arm64 runners
@@ -474,6 +482,74 @@ jobs:
           path: |
             rust-fs-exfat/tmp/logs/*.log
             rust-fs-exfat/tmp/logs/*-outcomes.tsv
+          if-no-files-found: error
+
+  guest-smoke-gate:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: antimatter-vps-gate
+    defaults:
+      run:
+        working-directory: .
+    timeout-minutes: 1
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        run: runner-gate pick linux-x64-kvm
+
+  guest-smoke:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    # THE IN-GUEST PATH, WITHOUT THE SUITE. `chore test:vm` compiled and ran
+    # every Linux tier a second time inside the guest, and every one of those
+    # tests already runs in the jobs here: the second run found nothing and
+    # cost 5 to 8 minutes and about 4 GB written per run. What it did prove
+    # is that the in-guest path works at all -- the guest boots, its tooling
+    # answers, a loop device can be made and an exit status comes back --
+    # and scripts/guest-smoke.sh checks exactly that.
+    name: guest smoke (the guest boots and the guest tooling answers)
+    needs: guest-smoke-gate
+    runs-on: ${{ needs.guest-smoke-gate.outputs.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          path: rust-fs-exfat
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: antimatter-studios/rust-fs-core
+          ref: e033ec9ced4089707fbba0c38d8b19d2d8ae43f0
+          persist-credentials: false
+          path: rust-fs-core
+      - name: Install chore
+        run: scripts/ci-install-chore.sh
+      - name: chore siblings
+        run: chore siblings
+      - name: Upstream virtiofsd 1.14.0
+        # Ubuntu 24.04 packages virtiofsd 1.10.0, which never answers a
+        # non-UTF-8 xattr name (fs-linux-test-harness #274). The ref must
+        # match LINUX_HARNESS_REF in chores.yml.
+        uses: antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@latest
+      - name: KVM, QEMU and Vagrant
+        id: vm-host
+        run: ../fs-linux-test-harness/scripts/ci-setup-linux.sh
+      - name: Cache the Vagrant box
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.vagrant.d/boxes
+          key: ${{ steps.vm-host.outputs.box-cache-key }}
+      # NO RUST ON THE HOST, deliberately: the guest has its own pinned
+      # toolchain. A host cargo here would only hide the guest's toolchain
+      # going missing.
+      - name: The guest boots, and its tooling answers
+        run: bash scripts/guest-smoke.sh
+      - name: Keep the tier log
+        # The smoke writes its detail to tmp/logs/guest-smoke.log.
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tier-logs-guest-smoke
+          path: rust-fs-exfat/tmp/logs/guest-smoke.log
           if-no-files-found: error
 
   images-gate:
@@ -1059,7 +1135,7 @@ jobs:
       - run: bash scripts/test-image-safety.sh
 
   ci-ok-gate:
-    needs: [changes-gate, changes, unit-gate, unit, vm-gate, vm, images-gate, images, test-arm64-gate, test-arm64, oracle-macos-gate, oracle-macos, cli-gate, cli, checks-gate, checks, image-safety-gate, image-safety]
+    needs: [changes-gate, changes, unit-gate, unit, vm-gate, vm, guest-smoke-gate, guest-smoke, images-gate, images, test-arm64-gate, test-arm64, oracle-macos-gate, oracle-macos, cli-gate, cli, checks-gate, checks, image-safety-gate, image-safety]
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (!(cancelled() && github.event_name == 'pull_request' && !startsWith(github.event.pull_request.title, 'red:')))
     runs-on: antimatter-vps-gate
     defaults:
@@ -1089,7 +1165,7 @@ jobs:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (!(cancelled() && github.event_name == 'pull_request' && !startsWith(github.event.pull_request.title, 'red:')))
     # Every job above. scripts/ci-ok.sh judges the same list, and
     # tests/scripts/test-ci-profile.sh holds the two equal.
-    needs: [changes-gate, changes, unit-gate, unit, vm-gate, vm, images-gate, images, test-arm64-gate, test-arm64, oracle-macos-gate, oracle-macos, cli-gate, cli, checks-gate, checks, image-safety-gate, image-safety, ci-ok-gate]
+    needs: [changes-gate, changes, unit-gate, unit, vm-gate, vm, guest-smoke-gate, guest-smoke, images-gate, images, test-arm64-gate, test-arm64, oracle-macos-gate, oracle-macos, cli-gate, cli, checks-gate, checks, image-safety-gate, image-safety, ci-ok-gate]
     runs-on: ${{ needs.ci-ok-gate.outputs.runner || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:

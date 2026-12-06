@@ -143,6 +143,7 @@ tasks:
         --not-covered "changes: GitHub event and diff classification"
         --not-covered "ci-ok: GitHub job aggregation"
         --not-covered "oracle-macos: Apple tools and driver require macOS"
+        --not-covered "guest-smoke: boots the harness guest, which needs KVM"
         --not-covered "test-arm64: native arm64 coverage requires an arm64 Linux host"
         build test:unit lint tools fixtures test:images test:oracle test:kernel
         test:third test:vm test:package check:semver check:msrv tools:wasm
@@ -452,6 +453,12 @@ tasks:
       - bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored oracle-macos 25
   test:vm:
     desc: 'Every Linux tier, compiled and run INSIDE the harness VM: how a Mac runs the Linux suite'
+    # LOCAL, AND NOT A CI JOB. CI ran this whole suite a second time inside the
+    # guest, and every test it runs already runs in CI's own jobs, so it
+    # repeated them and found nothing; the run is gone. A developer on a Mac
+    # runs it themselves. CI's `guest smoke` job (scripts/guest-smoke.sh) is
+    # the thin check that the guest boots and this path's tooling answers, and
+    # it is not this task.
     # scripts/guest-suite.sh, through the harness's [test] guest_command:
     # the library, every tests/*.rs and the doctests, with exfatprogs, the
     # kernel and relan/exfat called in place (FLTH_GUEST=1). The toolchain
