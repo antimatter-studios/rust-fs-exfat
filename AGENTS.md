@@ -287,7 +287,9 @@ The independent oracles, none of which is this crate:
 
 The Linux tools run in the guest and never on the host: tests reach them only
 through tests/guest_support, and tests/test_contract.rs fails the suite
-otherwise. The template's Linux VM configuration applies, as rust-fs-ext4's
+otherwise. CI's `guest-smoke` job boots that guest and checks its tooling
+answers (`scripts/guest-smoke.sh`); `chore test:vm` is a developer's own run,
+because every test it runs already runs in CI's jobs. The template's Linux VM configuration applies, as rust-fs-ext4's
 chores.yml sets it out; the macOS oracle stays a host oracle. Every volume the
 writer changes must pass fsck_exfat -n and read back through the read-only
 macOS driver as this crate records it. Missing prerequisites fail, never skip.

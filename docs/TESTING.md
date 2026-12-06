@@ -43,7 +43,9 @@ or was skipped. `unit` runs `chore test:unit` with no fixture images present, th
 `chore lint`. The `vm` job builds the kernel-made images in one x86_64 KVM
 guest, publishes them as a sparse artifact and runs `chore test:oracle`,
 `chore test:kernel` and `chore test:third`. The runner's own exfatprogs is
-made unusable before the oracles run. `chore test:vm` stays available locally.
+made unusable before the oracles run. CI does not run `chore test:vm`, which
+stays a developer's own run; the `guest-smoke` job boots the guest and checks
+that its tooling answers, without repeating the suite.
 The `images`, `test-arm64` and `oracle-macos` jobs verify and unpack the
 artifact before running `chore test:images`. The `checks` job runs MSRV,
 semver, packaging, Wasm, provenance and script checks as separate steps.

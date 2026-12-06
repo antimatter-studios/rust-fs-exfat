@@ -75,6 +75,13 @@ for name, job in jobs.items():
     if gate:
         labels += " " + " ".join(job_lines[gate[1]])
 
+    if any(line.strip() == "bash scripts/guest-smoke.sh" for line in lines):
+        # It boots the harness guest, which needs KVM on this host; prove runs
+        # the Linux tiers that need none. It is excluded by name, with its
+        # reason, rather than silently matching no tier.
+        if name not in excluded:
+            gaps.append(f"job {name}: list {name!r} as --not-covered with a reason")
+        continue
     if name.endswith("-gate") and any(line.startswith("runner-gate pick ") for line in lines):
         omission = "*-gate"
     elif name in {"changes", "ci-ok"} or re.search(r"\b(?:macos|windows)-", labels):

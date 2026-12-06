@@ -20,7 +20,10 @@ script = "scripts/vm-setup.sh"
 
 [test]
 # Runs INSIDE the guest, from /repo (this repository, mounted there): every
-# Linux tier, for a host that is not Linux (`chore test:vm`).
+# Linux tier, for a host that is not Linux (`chore test:vm`). CI does not
+# run it: every test it runs already runs in CI's own jobs, and a developer
+# on a Mac runs the whole suite here. CI's `guest smoke` job is the thin
+# check that this path still boots and answers.
 guest_command = "scripts/guest-suite.sh"
 
 [share]
