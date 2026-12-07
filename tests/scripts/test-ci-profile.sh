@@ -34,6 +34,9 @@
 #   8. THE RELEASE GATE IS THE BRANCH GATE: release.yml calls ci.yml on the
 #      tag's commit and keeps no test job of its own, and ci.yml is
 #      callable.
+#   9. ONE INSTALLER: every job that runs a chore task installs it with
+#      rust-fs-core's install-chore action, no workflow runs a copy of its
+#      own, and none pins a chore version.
 #
 #   bash tests/scripts/test-ci-profile.sh
 set -uo pipefail
@@ -47,7 +50,7 @@ python3 -c 'import yaml' 2>/dev/null ||
     fail "the python3 yaml module is required (pip install PyYAML)"
 
 python3 - "$REPO" <<'PY' || exit 1
-import copy, os, re, sys, yaml
+import copy, os, pathlib, re, sys, yaml
 
 root = sys.argv[1]
 problems = []
@@ -295,6 +298,37 @@ for name in ("test", "test-macos"):
     if name in release_jobs:
         problems.append(f"release.yml keeps its own {name} job beside the call to ci.yml")
 
+# 9. ONE INSTALLER: every job that runs a chore task installs it with
+# rust-fs-core's install-chore action, no workflow runs a copy of its own,
+# and none pins a chore version. The action installs the newest release and
+# checks it against that release's checksums, and chores.yml's
+# chore_min_version is the floor it must clear: a pin is a second, stale
+# answer to the same question.
+INSTALLER = "antimatter-studios/rust-fs-core/.github/actions/install-chore@"
+if os.path.exists(os.path.join(root, "scripts/ci-install-chore.sh")):
+    problems.append("scripts/ci-install-chore.sh is still here; the action replaces it")
+for path in sorted((pathlib.Path(root) / ".github/workflows").glob("*.yml")):
+    if path.suffix not in (".yml", ".yaml"):
+        continue
+    text = path.read_text()
+    doc = yaml.safe_load(text) or {}
+    if "CHORE_VERSION" in (doc.get("env") or {}):
+        problems.append(f"{path.name} pins a chore version; chores.yml's chore_min_version is a floor")
+    for _, job in (doc.get("jobs") or {}).items():
+        if isinstance(job, dict) and "CHORE_VERSION" in (job.get("env") or {}):
+            problems.append(f"{path.name} pins a chore version; chores.yml's chore_min_version is a floor")
+    for jname, job in (doc.get("jobs") or {}).items():
+        st = steps(job if isinstance(job, dict) else {})
+        if not any(chore_tasks(step.get("run")) for step in st):
+            continue
+        used = [step for step in st if INSTALLER in str(step.get("uses", ""))]
+        if len(used) != 1:
+            problems.append(f"{path.name} {jname} runs chore without the install-chore action")
+    for step in (step for job in (doc.get("jobs") or {}).values()
+                 if isinstance(job, dict) for step in steps(job)):
+        if "ci-install-chore.sh" in str(step.get("run", "")):
+            problems.append(f"{path.name} runs its own chore installer")
+
 for wf_name, doc in workflows.items():
     for jname, job in (doc.get("jobs") or {}).items():
         for s in steps(job):
@@ -423,7 +457,6 @@ elif cst[-1] is not verdict[0]:
 # Every command the six old jobs ran is still run, and exactly once, in the checks job.
 runs_text = "\n".join(str(s.get("run", "")) for s in cst)
 for what, count in (
-    ("scripts/ci-install-chore.sh", 1),
     ("cargo test --locked --target wasm32-unknown-unknown --test wasm --no-run", 1),
     ('pip" install --quiet PyYAML==6.0.3', 1),
 ):
