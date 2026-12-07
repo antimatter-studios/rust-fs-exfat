@@ -1,4 +1,7 @@
 version: "3"
+# The floor, not a pin: CI installs the newest chore release (rust-fs-core's
+# install-chore action), and chore refuses to run when it is older than this.
+# Raise it only when a task here needs something a newer chore has.
 chore_min_version: 0.19.0
 
 # THE TEST CONTRACT, copied from rust-fs-ext4's chores.yml (the template the
