@@ -611,8 +611,8 @@ jobs:
           if-no-files-found: error
 
   images-gate:
-    needs: [changes, vm]
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
+    needs: [changes, vm]
     runs-on: antimatter-vps-gate
     defaults:
       run:
@@ -625,13 +625,13 @@ jobs:
         run: runner-gate pick linux-x64
 
   images:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
     # chore test:images (#122): the strict reader, the audit and salvage on
     # every fixture against the kernel's listing, with only the fixtures
     # artifact present. No VM and no exfatprogs; test-arm64 and oracle-macos
     # run the same tier on their architectures.
     name: images (x86_64, fixtures artifact, no VM)
     needs: [changes, vm, images-gate]
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
     runs-on: ${{ needs.images-gate.outputs.runner }}
     timeout-minutes: 30
     steps:
@@ -704,8 +704,8 @@ jobs:
           if-no-files-found: error
 
   test-arm64-gate:
-    needs: [changes, vm]
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
+    needs: [changes, vm]
     runs-on: antimatter-vps-gate
     defaults:
       run:
@@ -718,11 +718,11 @@ jobs:
         run: runner-gate pick linux-arm64
 
   test-arm64:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
     name: test (aarch64, no KVM on this runner)
     # No KVM, so no VM: lint, the unit tier, and test:images over the
     # fixtures artifact (#122).
     needs: [changes, vm, test-arm64-gate]
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
     runs-on: ${{ needs.test-arm64-gate.outputs.runner }}
     timeout-minutes: 30
     steps:
@@ -813,8 +813,8 @@ jobs:
           if-no-files-found: error
 
   oracle-macos-gate:
-    needs: [changes, vm]
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
+    needs: [changes, vm]
     runs-on: antimatter-vps-gate
     defaults:
       run:
@@ -827,10 +827,10 @@ jobs:
         run: runner-gate pick macos-arm64
 
   oracle-macos:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
     name: oracle-macos (macOS newfs_exfat, fsck_exfat and driver)
     # test:images runs here too (#122): the fixtures read on macOS.
     needs: [changes, vm, oracle-macos-gate]
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
     runs-on: ${{ needs.oracle-macos-gate.outputs.runner }}
     timeout-minutes: 45
     env:
@@ -1174,6 +1174,7 @@ jobs:
           if-no-files-found: error
 
   image-safety-gate:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     needs: changes
     defaults:
       run:
@@ -1187,6 +1188,7 @@ jobs:
         run: runner-gate pick linux-x64
 
   image-safety:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     defaults:
       run:
         working-directory: .
@@ -1200,8 +1202,8 @@ jobs:
       - run: bash scripts/test-image-safety.sh
 
   ci-ok-gate:
-    needs: [changes-gate, changes, unit-gate, unit, vm-gate, vm, guest-smoke-gate, guest-smoke, images-gate, images, test-arm64-gate, test-arm64, oracle-macos-gate, oracle-macos, cli-gate, cli, checks-gate, checks, image-safety-gate, image-safety]
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (!(cancelled() && github.event_name == 'pull_request' && !startsWith(github.event.pull_request.title, 'red:')))
+    needs: [changes-gate, changes, unit-gate, unit, vm-gate, vm, guest-smoke-gate, guest-smoke, images-gate, images, test-arm64-gate, test-arm64, oracle-macos-gate, oracle-macos, cli-gate, cli, checks-gate, checks, image-safety-gate, image-safety]
     runs-on: antimatter-vps-gate
     defaults:
       run:
@@ -1214,6 +1216,7 @@ jobs:
         run: runner-gate pick linux-x64
 
   ci-ok:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (!(cancelled() && github.event_name == 'pull_request' && !startsWith(github.event.pull_request.title, 'red:')))
     name: ci-ok
     # As always(), so a failed, skipped or cancelled job fails the gate
     # instead of skipping it (GitHub counts a skipped required check as
@@ -1227,7 +1230,6 @@ jobs:
     # cancelled and the pull request stays blocked. A cancelled red:, push,
     # merge-queue or dispatch run still runs ci-ok, and the step below fails
     # it. tests/scripts/test-red-runs-uncancelled.sh evaluates this per event.
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (!(cancelled() && github.event_name == 'pull_request' && !startsWith(github.event.pull_request.title, 'red:')))
     # Every job above. scripts/ci-ok.sh judges the same list, and
     # tests/scripts/test-ci-profile.sh holds the two equal.
     needs: [changes-gate, changes, unit-gate, unit, vm-gate, vm, guest-smoke-gate, guest-smoke, images-gate, images, test-arm64-gate, test-arm64, oracle-macos-gate, oracle-macos, cli-gate, cli, checks-gate, checks, image-safety-gate, image-safety, ci-ok-gate]
