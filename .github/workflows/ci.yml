@@ -444,9 +444,39 @@ jobs:
           key: ${{ steps.vm-host.outputs.box-cache-key }}
       - name: chore tools
         run: chore tools
+      - name: The fixtures key
+        # scripts/fixtures-key.sh hashes every input that can change an
+        # image: the fixture scripts and their recipe data, the kernel and
+        # mkfs pins, the harness ref, and this job. The runner is in the
+        # cache key, so one key serves every architecture.
+        id: key
+        run: echo "key=$(scripts/fixtures-key.sh)" >> "$GITHUB_OUTPUT"
+      - name: Restore the fixtures
+        # A HIT SKIPS THE FIXTURE BUILD ONLY, which is 5.4 minutes and
+        # 2.7 GB of writing: the oracles below still need this guest and
+        # the tools, so everything before this step still runs. Only a
+        # change to scripts/fixtures-key.sh's inputs makes a new key, and
+        # restore-keys takes the newest older build, which the build below
+        # then replaces under the exact key.
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: rust-fs-exfat/test-disks/exfat-*
+          key: fixtures-${{ runner.os }}-${{ runner.arch }}-${{ steps.key.outputs.key }}
+          restore-keys: fixtures-${{ runner.os }}-${{ runner.arch }}-
       - name: chore fixtures
         id: fixtures
+        if: steps.cache.outputs.cache-hit != 'true'
         run: chore fixtures
+      - name: Keep the fixtures
+        # ONLY A BUILD SAVES: a hit already has them under this key, and a
+        # prefix hit rebuilt them, and they are saved under the new one. The
+        # pack below punches their holes; this saves the build as it is.
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: rust-fs-exfat/test-disks/exfat-*
+          key: fixtures-${{ runner.os }}-${{ runner.arch }}-${{ steps.key.outputs.key }}
       - name: Pack the fixtures as a sparse archive
         run: bash scripts/sparse-fixtures.sh pack
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -477,10 +507,10 @@ jobs:
       # relan verdicts in the same run. Both require successful fixture
       # generation and disabling the runner's exfatprogs.
       - name: chore test:kernel
-        if: ${{ !cancelled() && steps.fixtures.outcome == 'success' && steps.poison.outcome == 'success' }}
+        if: ${{ !cancelled() && (steps.fixtures.outcome == 'success' || steps.cache.outputs.cache-hit == 'true') && steps.poison.outcome == 'success' }}
         run: chore test:kernel
       - name: chore test:third
-        if: ${{ !cancelled() && steps.fixtures.outcome == 'success' && steps.poison.outcome == 'success' }}
+        if: ${{ !cancelled() && (steps.fixtures.outcome == 'success' || steps.cache.outputs.cache-hit == 'true') && steps.poison.outcome == 'success' }}
         run: chore test:third
       # EVERY TEST BY NAME, WITH ITS OUTCOME: tmp/logs/<tier>-outcomes.tsv,
       # kept with the tier logs. The floors and budgets count tests; these lists
