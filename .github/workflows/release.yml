@@ -21,7 +21,6 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  CHORE_VERSION: "0.19.0"
   # The privilege prefix `scripts/ci-ensure-packages.sh --via` takes. The
   # script installs as the caller it was given, so it never elevates on its
   # own: every Linux job here runs as a user with passwordless sudo.
@@ -67,8 +66,9 @@ jobs:
       # oracles, relan/exfat, the package and the scripts. The macOS oracle
       # runs in test-macos below, because `chore test` includes it and it
       # needs a Mac.
-      - name: install chore
-        run: scripts/ci-install-chore.sh
+      # core's one installer (core#597): the newest release, checksummed.
+      - name: Install chore
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@bc494bc797ea0a6b0f0f6b3ee7d57b2d4e5b6a1c # core#597
       - name: C toolchain for the gated runner
         run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: chore siblings
@@ -118,8 +118,9 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
-      - name: install chore
-        run: scripts/ci-install-chore.sh
+      # core's one installer (core#597): the newest release, checksummed.
+      - name: Install chore
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@bc494bc797ea0a6b0f0f6b3ee7d57b2d4e5b6a1c # core#597
       - name: chore siblings
         run: chore siblings
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27

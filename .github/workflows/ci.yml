@@ -59,6 +59,14 @@ name: ci
 #                 group at once (#216); the check reads cancelled, never
 #                 passing.
 #
+# ONE INSTALLER (core#597). Every job that runs a chore task installs it
+# with rust-fs-core's install-chore action: the asset names, the `uname`
+# mapping and the checksum check are its, in one place, and it installs the
+# newest release. Nothing here pins a version -- a pin was a number each
+# workflow wrote down and then forgot -- and chores.yml's chore_min_version
+# is the floor the installed version must clear.
+# tests/scripts/test-ci-profile.sh holds every job that runs chore to it.
+#
 # THE OUTPUT BUDGET IS IN THE TASKS, so it is in this workflow too. Each
 # tier writes its full output to tmp/logs/<tier>.log and prints a verdict; a
 # tier that prints more than its measured budget FAILS (exit 65). Nothing
@@ -137,7 +145,6 @@ defaults:
 env:
   RUSTUP_TOOLCHAIN: 1.95.0
   CARGO_TERM_COLOR: never
-  CHORE_VERSION: "0.19.0"
   # The privilege prefix `scripts/ci-ensure-packages.sh --via` takes. The
   # script installs as the caller it was given, so it never elevates on its
   # own: every Linux job here runs as a user with passwordless sudo, and a
@@ -275,9 +282,9 @@ jobs:
           path: rust-fs-core
       - name: Stock runner tools
         run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" perl build-essential python3-venv ripgrep time
+      # core's one installer (core#597): the newest release, checksummed.
       - name: Install chore
-        # Pinned (CHORE_VERSION) and checked against the release's checksums.
-        run: scripts/ci-install-chore.sh
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@bc494bc797ea0a6b0f0f6b3ee7d57b2d4e5b6a1c # core#597
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
         with:
           toolchain: 1.95.0
@@ -423,8 +430,9 @@ jobs:
           path: rust-fs-core
       - name: C toolchain for the gated runner
         run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
+      # core's one installer (core#597): the newest release, checksummed.
       - name: Install chore
-        run: scripts/ci-install-chore.sh
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@bc494bc797ea0a6b0f0f6b3ee7d57b2d4e5b6a1c # core#597
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
         with:
           toolchain: 1.95.0
@@ -611,8 +619,9 @@ jobs:
           ref: e033ec9ced4089707fbba0c38d8b19d2d8ae43f0
           persist-credentials: false
           path: rust-fs-core
+      # core's one installer (core#597): the newest release, checksummed.
       - name: Install chore
-        run: scripts/ci-install-chore.sh
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@bc494bc797ea0a6b0f0f6b3ee7d57b2d4e5b6a1c # core#597
       - name: chore siblings
         run: chore siblings
       - name: Upstream virtiofsd 1.14.0
@@ -693,8 +702,9 @@ jobs:
           path: rust-fs-core
       - name: Stock runner tools
         run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" perl build-essential
+      # core's one installer (core#597): the newest release, checksummed.
       - name: Install chore
-        run: scripts/ci-install-chore.sh
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@bc494bc797ea0a6b0f0f6b3ee7d57b2d4e5b6a1c # core#597
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
         with:
           toolchain: 1.95.0
@@ -798,8 +808,9 @@ jobs:
           ref: e033ec9ced4089707fbba0c38d8b19d2d8ae43f0
           persist-credentials: false
           path: rust-fs-core
+      # core's one installer (core#597): the newest release, checksummed.
       - name: Install chore
-        run: scripts/ci-install-chore.sh
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@bc494bc797ea0a6b0f0f6b3ee7d57b2d4e5b6a1c # core#597
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
         with:
           toolchain: 1.95.0
@@ -920,8 +931,9 @@ jobs:
           ref: e033ec9ced4089707fbba0c38d8b19d2d8ae43f0
           persist-credentials: false
           path: rust-fs-core
+      # core's one installer (core#597): the newest release, checksummed.
       - name: Install chore
-        run: scripts/ci-install-chore.sh
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@bc494bc797ea0a6b0f0f6b3ee7d57b2d4e5b6a1c # core#597
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
         with:
           toolchain: 1.95.0
@@ -1051,8 +1063,9 @@ jobs:
           path: rust-fs-core
       - name: Stock runner tools
         run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" perl build-essential pkg-config libssl-dev python3-venv ripgrep
+      # core's one installer (core#597): the newest release, checksummed.
       - name: Install chore
-        run: scripts/ci-install-chore.sh
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@bc494bc797ea0a6b0f0f6b3ee7d57b2d4e5b6a1c # core#597
       - name: Install Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -1240,8 +1253,9 @@ jobs:
           path: rust-fs-core
       - name: Stock runner tools
         run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" perl build-essential
+      # core's one installer (core#597): the newest release, checksummed.
       - name: Install chore
-        run: scripts/ci-install-chore.sh
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@bc494bc797ea0a6b0f0f6b3ee7d57b2d4e5b6a1c # core#597
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
         with:
           toolchain: 1.95.0
