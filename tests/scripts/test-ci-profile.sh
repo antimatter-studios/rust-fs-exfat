@@ -240,8 +240,8 @@ for name in gated:
             if not any("actions/setup-node@" in s.get("uses", "") for s in st):
                 problems.append("wasm must install Node explicitly")
         call = run.split()
-        if (call[:2] != ["bash", "scripts/ci-ensure-packages.sh"] or
-                set(call[2:]) != packages or "if" in st[tools]):
+        if (call[:4] != ["bash", "scripts/ci-ensure-packages.sh", "--via", '"$CI_APT_WRAPPER"'] or
+                set(call[4:]) != packages or "if" in st[tools]):
             problems.append(f"{name} must check {sorted(packages)} before refreshing apt")
     if not any(
         "dtolnay/rust-toolchain@" in s.get("uses", "")
@@ -263,13 +263,19 @@ for filename, doc in package_workflows.items():
         expected.append(("test-arm64", "Host tools for lint", "ripgrep"))
     for job, name, packages in expected:
         matches = [step for step in steps(package_jobs.get(job, {})) if step.get("name") == name]
-        call = f"bash scripts/ci-ensure-packages.sh {packages}"
+        call = f'bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" {packages}'
         if len(matches) != 1 or "if" in matches[0] or call not in matches[0].get("run", "").splitlines():
             problems.append(f"{filename} {job}: {name} must run {call} on all its Linux runners")
     for job, spec in package_jobs.items():
         for step in steps(spec):
             if re.search(r"\bapt(?:-get)?\s+(?:install|update)\b", step.get("run") or ""):
                 problems.append(f"{filename} {job}: package setup must use ci-ensure-packages.sh")
+    # The script installs as the caller it was given and never elevates on
+    # its own, so the workflow around it has to name the escalation: a
+    # missing CI_APT_WRAPPER makes `--via` an empty prefix.
+    wrapper = str((doc.get("env") or {}).get("CI_APT_WRAPPER", ""))
+    if wrapper != "sudo":
+        problems.append(f"{filename} must set CI_APT_WRAPPER to sudo, not {wrapper!r}")
 
 for wf_name, doc in workflows.items():
     for jname, job in (doc.get("jobs") or {}).items():
