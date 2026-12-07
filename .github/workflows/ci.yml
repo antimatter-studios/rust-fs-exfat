@@ -263,6 +263,10 @@ jobs:
         with:
           persist-credentials: false
           path: rust-fs-exfat
+      # Every job has 4 GiB, guest included: sampled from here on, so the
+      # peak is the job's and not one step's.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
@@ -353,6 +357,16 @@ jobs:
             rust-fs-exfat/tmp/logs/*-outcomes.tsv
           if-no-files-found: error
 
+      # What the job held that reclaim cannot drop, and whether anything in
+      # it was killed for want of memory. The peak is in this step's log and
+      # tmp/logs/job-memory.txt, and a job over its 4 GiB fails here.
+      - name: Memory the job held
+        if: always()
+        run: |
+          set -o pipefail
+          mkdir -p tmp/logs
+          scripts/job-memory.sh report 4096 2>&1 | tee tmp/logs/job-memory.txt
+
   vm-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
     needs: changes
@@ -397,6 +411,10 @@ jobs:
         with:
           persist-credentials: false
           path: rust-fs-exfat
+      # Every job has 4 GiB, guest included: sampled from here on, so the
+      # peak is the job's and not one step's.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
@@ -541,6 +559,16 @@ jobs:
             rust-fs-exfat/tmp/logs/*-outcomes.tsv
           if-no-files-found: error
 
+      # What the job held that reclaim cannot drop, and whether anything in
+      # it was killed for want of memory. The peak is in this step's log and
+      # tmp/logs/job-memory.txt, and a job over its 4 GiB fails here.
+      - name: Memory the job held
+        if: always()
+        run: |
+          set -o pipefail
+          mkdir -p tmp/logs
+          scripts/job-memory.sh report 4096 2>&1 | tee tmp/logs/job-memory.txt
+
   guest-smoke-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
     needs: changes
@@ -573,6 +601,10 @@ jobs:
         with:
           persist-credentials: false
           path: rust-fs-exfat
+      # Every job has 4 GiB, guest included: sampled from here on, so the
+      # peak is the job's and not one step's.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
@@ -610,6 +642,16 @@ jobs:
           path: rust-fs-exfat/tmp/logs/guest-smoke.log
           if-no-files-found: error
 
+      # What the job held that reclaim cannot drop, and whether anything in
+      # it was killed for want of memory. The peak is in this step's log and
+      # tmp/logs/job-memory.txt, and a job over its 4 GiB fails here.
+      - name: Memory the job held
+        if: always()
+        run: |
+          set -o pipefail
+          mkdir -p tmp/logs
+          scripts/job-memory.sh report 4096 2>&1 | tee tmp/logs/job-memory.txt
+
   images-gate:
     needs: [changes, vm]
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
@@ -639,6 +681,10 @@ jobs:
         with:
           persist-credentials: false
           path: rust-fs-exfat
+      # Every job has 4 GiB, guest included: sampled from here on, so the
+      # peak is the job's and not one step's.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
@@ -703,6 +749,16 @@ jobs:
             rust-fs-exfat/tmp/logs/*-outcomes.tsv
           if-no-files-found: error
 
+      # What the job held that reclaim cannot drop, and whether anything in
+      # it was killed for want of memory. The peak is in this step's log and
+      # tmp/logs/job-memory.txt, and a job over its 4 GiB fails here.
+      - name: Memory the job held
+        if: always()
+        run: |
+          set -o pipefail
+          mkdir -p tmp/logs
+          scripts/job-memory.sh report 4096 2>&1 | tee tmp/logs/job-memory.txt
+
   test-arm64-gate:
     needs: [changes, vm]
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
@@ -730,6 +786,10 @@ jobs:
         with:
           persist-credentials: false
           path: rust-fs-exfat
+      # Every job has 4 GiB, guest included: sampled from here on, so the
+      # peak is the job's and not one step's.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - name: C toolchain for the gated runner
         run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -812,6 +872,16 @@ jobs:
             rust-fs-exfat/tmp/logs/*-outcomes.tsv
           if-no-files-found: error
 
+      # What the job held that reclaim cannot drop, and whether anything in
+      # it was killed for want of memory. The peak is in this step's log and
+      # tmp/logs/job-memory.txt, and a job over its 4 GiB fails here.
+      - name: Memory the job held
+        if: always()
+        run: |
+          set -o pipefail
+          mkdir -p tmp/logs
+          scripts/job-memory.sh report 4096 2>&1 | tee tmp/logs/job-memory.txt
+
   oracle-macos-gate:
     needs: [changes, vm]
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
@@ -840,6 +910,10 @@ jobs:
         with:
           persist-credentials: false
           path: rust-fs-exfat
+      # Every job has 4 GiB, guest included: sampled from here on, so the
+      # peak is the job's and not one step's.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
@@ -915,6 +989,16 @@ jobs:
             rust-fs-exfat/tmp/logs/*-outcomes.tsv
           if-no-files-found: error
 
+      # What the job held that reclaim cannot drop, and whether anything in
+      # it was killed for want of memory. The peak is in this step's log and
+      # tmp/logs/job-memory.txt, and a job over its 4 GiB fails here.
+      - name: Memory the job held
+        if: always()
+        run: |
+          set -o pipefail
+          mkdir -p tmp/logs
+          scripts/job-memory.sh report 4096 2>&1 | tee tmp/logs/job-memory.txt
+
   checks-gate:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: antimatter-vps-gate
@@ -955,6 +1039,10 @@ jobs:
           # Until the crate is on crates.io the baseline is main's tree, read
           # from the history (scripts/check-semver.sh).
           fetch-depth: 0
+      # Every job has 4 GiB, guest included: sampled from here on, so the
+      # peak is the job's and not one step's.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
@@ -1091,6 +1179,16 @@ jobs:
           name: tier-logs-scripts
           path: rust-fs-exfat/tmp/logs/scripts.log
           if-no-files-found: error
+      # What the job held that reclaim cannot drop, and whether anything in
+      # it was killed for want of memory. The peak is in this step's log and
+      # tmp/logs/job-memory.txt, and a job over its 4 GiB fails here.
+      - name: Memory the job held
+        if: always()
+        run: |
+          set -o pipefail
+          mkdir -p tmp/logs
+          scripts/job-memory.sh report 4096 2>&1 | tee tmp/logs/job-memory.txt
+
       # THE VERDICT. Every check above ran (a cancelled run never reaches here) and the job
       # fails unless each outcome is `success`: a skipped step is not one.
       - name: Every check ran and succeeded
@@ -1105,7 +1203,6 @@ jobs:
             [ "${o#*=}" = success ] || bad="$bad ${o%%=*}"
           done
           if [ -n "$bad" ]; then echo "::error::checks not green:$bad"; exit 1; fi
-
   cli-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
     needs: changes
@@ -1131,6 +1228,10 @@ jobs:
         with:
           persist-credentials: false
           path: rust-fs-exfat
+      # Every job has 4 GiB, guest included: sampled from here on, so the
+      # peak is the job's and not one step's.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
@@ -1172,6 +1273,16 @@ jobs:
           name: tier-logs-cli
           path: rust-fs-exfat/tmp/logs/*.log
           if-no-files-found: error
+
+      # What the job held that reclaim cannot drop, and whether anything in
+      # it was killed for want of memory. The peak is in this step's log and
+      # tmp/logs/job-memory.txt, and a job over its 4 GiB fails here.
+      - name: Memory the job held
+        if: always()
+        run: |
+          set -o pipefail
+          mkdir -p tmp/logs
+          scripts/job-memory.sh report 4096 2>&1 | tee tmp/logs/job-memory.txt
 
   image-safety-gate:
     needs: changes
