@@ -1,0 +1,108 @@
+name: Fixtures cache
+
+# A WEEKLY COLD BUILD, so a key that misses an input cannot hide for ever.
+#
+# ci.yml's `vm` job restores this cache under the key scripts/fixtures-key.sh
+# prints and builds only the fixtures on a miss. That makes the key the one
+# thing that decides whether the images are rebuilt, and a key that fails to
+# notice an input would keep a stale image passing on every run. This builds
+# with NO restore, so its red is the signal that an input and the key have
+# parted, and the build it saves is the one the next week's runs take.
+#
+# Main only: the default branch's cache is what pull requests and merge
+# groups can see, and a merge group's cache is scoped to its temporary ref.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/**'
+      - 'test-disks/**'
+      - 'chores.yml'
+      - '.github/workflows/ci.yml'
+      - '.github/workflows/fixtures-cache.yml'
+  schedule:
+    - cron: '47 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RUSTUP_TOOLCHAIN: 1.95.0
+  CARGO_TERM_COLOR: never
+  CHORE_VERSION: "0.19.0"
+  CI_APT_WRAPPER: sudo
+  # Keep the shared guest within the runner's 4 GiB per-job limit, as ci.yml
+  # does: the harness's default profile boots 8 GiB, and a Ryzen runner
+  # running the guest suite in it stops answering.
+  FLTH_SHARED_MEMORY: 2G
+
+concurrency:
+  group: fixtures-cache-${{ github.ref }}
+
+jobs:
+  save-gate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: antimatter-vps-gate
+    defaults:
+      run:
+        working-directory: .
+    timeout-minutes: 5
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        run: runner-gate pick linux-x64-kvm
+
+  save:
+    needs: save-gate
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ needs.save-gate.outputs.runner }}
+    timeout-minutes: 180
+    defaults:
+      run:
+        working-directory: rust-fs-exfat
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          path: rust-fs-exfat
+      - name: The fixtures key
+        id: key
+        run: echo "key=$(scripts/fixtures-key.sh)" >> "$GITHUB_OUTPUT"
+      - name: C toolchain for the gated runner
+        run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
+      - name: Install chore
+        run: scripts/ci-install-chore.sh
+      - name: PyYAML
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/python"
+          "$RUNNER_TEMP/python/bin/pip" install --quiet PyYAML==6.0.3
+          echo "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
+        with:
+          toolchain: 1.95.0
+      - name: chore siblings
+        run: chore siblings
+      - name: Upstream virtiofsd 1.14.0
+        # The tag must match LINUX_HARNESS_REF in chores.yml.
+        uses: antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@latest
+      - name: KVM, QEMU and Vagrant
+        id: vm-host
+        run: ../fs-linux-test-harness/scripts/ci-setup-linux.sh
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.vagrant.d/boxes
+          key: ${{ steps.vm-host.outputs.box-cache-key }}
+      - name: chore tools
+        run: chore tools
+      - name: chore fixtures
+        # NO RESTORE OF THE FIXTURES ABOVE, and that is the whole job: this
+        # is the cold build that the weekly schedule exists to make.
+        run: chore fixtures
+      - name: Save the fixtures
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: rust-fs-exfat/test-disks/exfat-*
+          key: fixtures-${{ runner.os }}-${{ runner.arch }}-${{ steps.key.outputs.key }}
