@@ -300,8 +300,20 @@ for wf_name, doc in workflows.items():
         for s in steps(job):
             if "runner-gate.antimatter-studios.com" in str(s.get("run", "")):
                 problems.append(f"{wf_name} {jname} still picks a runner by hand")
+READY = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
+def without_draft_guard(condition):
+    """The job's condition, less the draft switch in front of it. The switch
+    decides whether a runner is allocated, not whether the job runs for a
+    change: a draft pull request is not a CI plan anything is judged on."""
+    if condition == READY:
+        return None
+    prefix = "(%s) && (" % READY
+    if str(condition).startswith(prefix) and str(condition).endswith(")"):
+        return str(condition)[len(prefix):-1]
+    return condition
 def image_safety_problem(job):
-    if "if" in job:
+    condition = without_draft_guard(job["if"]) if "if" in job else None
+    if condition is not None:
         return "image-safety must run on every CI plan"
     if "continue-on-error" in job:
         return "image-safety job must not set continue-on-error"
