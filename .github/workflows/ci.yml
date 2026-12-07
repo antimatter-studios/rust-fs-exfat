@@ -138,6 +138,11 @@ env:
   RUSTUP_TOOLCHAIN: 1.95.0
   CARGO_TERM_COLOR: never
   CHORE_VERSION: "0.19.0"
+  # The privilege prefix `scripts/ci-ensure-packages.sh --via` takes. The
+  # script installs as the caller it was given, so it never elevates on its
+  # own: every Linux job here runs as a user with passwordless sudo, and a
+  # caller that is already root passes an empty string instead.
+  CI_APT_WRAPPER: sudo
   # Keep the shared guest within the runner's 4 GiB per-job limit. The
   # harness's default profile boots 8 GiB, and a Ryzen runner running the
   # guest suite in it stops answering.
@@ -265,7 +270,7 @@ jobs:
           persist-credentials: false
           path: rust-fs-core
       - name: Stock runner tools
-        run: bash scripts/ci-ensure-packages.sh perl build-essential python3-venv ripgrep time
+        run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" perl build-essential python3-venv ripgrep time
       - name: Install chore
         # Pinned (CHORE_VERSION) and checked against the release's checksums.
         run: scripts/ci-install-chore.sh
@@ -399,7 +404,7 @@ jobs:
           persist-credentials: false
           path: rust-fs-core
       - name: C toolchain for the gated runner
-        run: bash scripts/ci-ensure-packages.sh build-essential
+        run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
@@ -611,7 +616,7 @@ jobs:
           persist-credentials: false
           path: rust-fs-core
       - name: Stock runner tools
-        run: bash scripts/ci-ensure-packages.sh perl build-essential
+        run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" perl build-essential
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
@@ -696,7 +701,7 @@ jobs:
           persist-credentials: false
           path: rust-fs-exfat
       - name: C toolchain for the gated runner
-        run: bash scripts/ci-ensure-packages.sh build-essential
+        run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
@@ -712,7 +717,7 @@ jobs:
       - name: Host tools for lint
         run: |
           set -euo pipefail
-          bash scripts/ci-ensure-packages.sh ripgrep
+          bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" ripgrep
           python3 -m venv "$RUNNER_TEMP/python"
           "$RUNNER_TEMP/python/bin/pip" install --quiet PyYAML==6.0.3
           echo "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
@@ -927,7 +932,7 @@ jobs:
           persist-credentials: false
           path: rust-fs-core
       - name: Stock runner tools
-        run: bash scripts/ci-ensure-packages.sh perl build-essential pkg-config libssl-dev python3-venv ripgrep
+        run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" perl build-essential pkg-config libssl-dev python3-venv ripgrep
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - name: Install Node
@@ -1103,7 +1108,7 @@ jobs:
           persist-credentials: false
           path: rust-fs-core
       - name: Stock runner tools
-        run: bash scripts/ci-ensure-packages.sh perl build-essential
+        run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" perl build-essential
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27

@@ -45,6 +45,10 @@ env:
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: 0
   CHORE_VERSION: "0.19.0"
+  # The privilege prefix `scripts/ci-ensure-packages.sh --via` takes. The
+  # script installs as the caller it was given, so it never elevates on its
+  # own: this job runs as a user with passwordless sudo.
+  CI_APT_WRAPPER: sudo
   CARGO_FUZZ_VERSION: "0.13.2"
 
 jobs:
@@ -79,7 +83,7 @@ jobs:
           persist-credentials: false
           path: rust-fs-core
       - name: C toolchain for the gated runner
-        run: bash scripts/ci-ensure-packages.sh build-essential
+        run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: Install chore
         run: scripts/ci-install-chore.sh
 
