@@ -5,17 +5,19 @@ on:
     tags:
       - 'v*.*.*'
 
-# EVERY JOB READS, AND ONE JOB WRITES (#329).
+# EVERY JOB READS, AND TWO WRITE WHAT ONLY THEY MAY (#329).
 #
 # `contents: write` is held by the `cli` job alone, which calls
 # rust-fs-core's release-cli workflow; there, only its `attach` job holds
-# it, and that job checks nothing out. Every action here is pinned to
-# a commit SHA, with the tag it stood for beside it: a tag is a pointer its
-# owner can move, and a job holding a token should not run whatever it
-# points at today. Every checkout sets `persist-credentials: false`, so no
-# later step finds the token in .git/config.
-# tests/scripts/test-write-jobs-pinned.sh fails a write job that runs an
-# unpinned action or persists its token.
+# it, and that job checks nothing out. `publish` holds `id-token: write`
+# and `attestations: write`: the token crates.io's trusted publishing
+# takes, and the ones signing the crate's attestation. Every action here is
+# pinned to a commit SHA, with the tag it stood for beside it: a tag is a
+# pointer its owner can move, and a job holding a token should not run
+# whatever it points at today. Every checkout sets
+# `persist-credentials: false`, so no later step finds the token in
+# .git/config. tests/scripts/test-write-jobs-pinned.sh fails a write job
+# that runs an unpinned action or persists its token.
 permissions:
   contents: read
 
@@ -174,7 +176,11 @@ jobs:
     runs-on: ${{ needs.publish-gate.outputs.runner }}
     environment: release
     permissions:
+      # The OIDC token crates.io's trusted publishing takes, and the one
+      # signing the crate's attestation; the attestation store; and nothing
+      # writable in this repository.
       id-token: write
+      attestations: write
       contents: read
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -235,3 +241,16 @@ jobs:
         # via the `version` constraint, so the published artifact is
         # pinned by that constraint, not by the local path checkout.
         run: cargo publish
+
+      # THE CRATE ATTESTED, NOT ONLY THE TARBALLS. A version on crates.io
+      # says nothing about where it was built, and the `cli` job's
+      # attestation speaks for the tarballs alone. This one is over the
+      # `.crate` this publish built, so a download is checked with
+      # `gh attestation verify <crate> --repo antimatter-studios/rust-fs-exfat`,
+      # which names this workflow as its signer. A version already on
+      # crates.io packaged nothing here, so the step is skipped with the
+      # publish above.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: steps.already.outputs.published == 'false'
+        with:
+          subject-path: target/package/*.crate
