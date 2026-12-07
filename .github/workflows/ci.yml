@@ -101,6 +101,11 @@ on:
   # stays as the evidence it is.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+  # CALLABLE, so the release runs THIS gate on the tag's commit instead of
+  # keeping a second copy of the test jobs (.github/workflows/release.yml's
+  # `gate`). A call takes the caller's event, a tag push, so the plan is the
+  # full profile and every job here runs as it does on main.
+  workflow_call:
   # The merge queue's run: main plus the queued pull requests, the run that
   # decides whether they land. The queue reads ci-ok only from a workflow
   # that triggers here.
