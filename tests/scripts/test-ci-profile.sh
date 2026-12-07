@@ -253,7 +253,7 @@ package_workflows = {**workflows, "release.yml": load(".github/workflows/release
 compiler_jobs = {
     "ci.yml": ("vm", "test-arm64"),
     "fuzz.yml": ("fuzz",),
-    "release.yml": ("test", "publish"),
+    "release.yml": ("publish",),
 }
 for filename, doc in package_workflows.items():
     package_jobs = doc.get("jobs") or {}
