@@ -142,7 +142,6 @@ defaults:
 env:
   RUSTUP_TOOLCHAIN: 1.95.0
   CARGO_TERM_COLOR: never
-  CHORE_VERSION: "0.19.0"
   # The privilege prefix `scripts/ci-ensure-packages.sh --via` takes. The
   # script installs as the caller it was given, so it never elevates on its
   # own: every Linux job here runs as a user with passwordless sudo, and a
@@ -281,8 +280,10 @@ jobs:
       - name: Stock runner tools
         run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" perl build-essential python3-venv ripgrep time
       - name: Install chore
-        # Pinned (CHORE_VERSION) and checked against the release's checksums.
-        run: scripts/ci-install-chore.sh
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
+        if: runner.os != 'Windows'
+        # The newest release, checksum-verified by core's action, which
+        # names the asset and the arch. chores.yml holds the floor.
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
         with:
           toolchain: 1.95.0
@@ -429,7 +430,8 @@ jobs:
       - name: C toolchain for the gated runner
         run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: Install chore
-        run: scripts/ci-install-chore.sh
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
+        if: runner.os != 'Windows'
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
         with:
           toolchain: 1.95.0
@@ -617,7 +619,8 @@ jobs:
           persist-credentials: false
           path: rust-fs-core
       - name: Install chore
-        run: scripts/ci-install-chore.sh
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
+        if: runner.os != 'Windows'
       - name: chore siblings
         run: chore siblings
       - name: Upstream virtiofsd 1.14.0
@@ -699,7 +702,8 @@ jobs:
       - name: Stock runner tools
         run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" perl build-essential
       - name: Install chore
-        run: scripts/ci-install-chore.sh
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
+        if: runner.os != 'Windows'
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
         with:
           toolchain: 1.95.0
@@ -804,7 +808,8 @@ jobs:
           persist-credentials: false
           path: rust-fs-core
       - name: Install chore
-        run: scripts/ci-install-chore.sh
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
+        if: runner.os != 'Windows'
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
         with:
           toolchain: 1.95.0
@@ -926,7 +931,8 @@ jobs:
           persist-credentials: false
           path: rust-fs-core
       - name: Install chore
-        run: scripts/ci-install-chore.sh
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
+        if: runner.os != 'Windows'
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
         with:
           toolchain: 1.95.0
@@ -1057,7 +1063,8 @@ jobs:
       - name: Stock runner tools
         run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" perl build-essential pkg-config libssl-dev python3-venv ripgrep
       - name: Install chore
-        run: scripts/ci-install-chore.sh
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
+        if: runner.os != 'Windows'
       - name: Install Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -1246,7 +1253,8 @@ jobs:
       - name: Stock runner tools
         run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" perl build-essential
       - name: Install chore
-        run: scripts/ci-install-chore.sh
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
+        if: runner.os != 'Windows'
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
         with:
           toolchain: 1.95.0

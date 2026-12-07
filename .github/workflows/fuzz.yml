@@ -44,7 +44,6 @@ defaults:
 env:
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: 0
-  CHORE_VERSION: "0.19.0"
   # The privilege prefix `scripts/ci-ensure-packages.sh --via` takes. The
   # script installs as the caller it was given, so it never elevates on its
   # own: this job runs as a user with passwordless sudo.
@@ -85,7 +84,8 @@ jobs:
       - name: C toolchain for the gated runner
         run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: Install chore
-        run: scripts/ci-install-chore.sh
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
+        if: runner.os != 'Windows'
 
       # Nightly, not the pin in rust-toolchain.toml. cargo-fuzz needs
       # `-Z sanitizer`, which stable does not have. The explicit `+nightly`

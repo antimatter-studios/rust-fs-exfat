@@ -413,6 +413,9 @@ for wf, doc in workflows.items():
 # (a skipped step is not one). The merged jobs are not also left behind as jobs of their own.
 checks_job = jobs.get("checks") or {}
 cst = steps(checks_job)
+installs = [s for s in cst if "install-chore" in str(s.get("uses", ""))]
+if len(installs) != 1:
+    problems.append(f"the checks job installs chore {len(installs)} times, not once, through core's action")
 for cid, tasks in CHECKS.items():
     hit = [s for s in cst if s.get("id") == cid]
     if len(hit) != 1:
@@ -435,7 +438,6 @@ elif cst[-1] is not verdict[0]:
 # Every command the six old jobs ran is still run, and exactly once, in the checks job.
 runs_text = "\n".join(str(s.get("run", "")) for s in cst)
 for what, count in (
-    ("scripts/ci-install-chore.sh", 1),
     ("cargo test --locked --target wasm32-unknown-unknown --test wasm --no-run", 1),
     ('pip" install --quiet PyYAML==6.0.3', 1),
 ):

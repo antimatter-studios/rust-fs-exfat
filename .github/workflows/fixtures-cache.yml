@@ -30,7 +30,6 @@ permissions:
 env:
   RUSTUP_TOOLCHAIN: 1.95.0
   CARGO_TERM_COLOR: never
-  CHORE_VERSION: "0.19.0"
   CI_APT_WRAPPER: sudo
   # Keep the shared guest within the runner's 4 GiB per-job limit, as ci.yml
   # does: the harness's default profile boots 8 GiB, and a Ryzen runner
@@ -73,7 +72,8 @@ jobs:
       - name: C toolchain for the gated runner
         run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: Install chore
-        run: scripts/ci-install-chore.sh
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
+        if: runner.os != 'Windows'
       - name: PyYAML
         run: |
           set -euo pipefail
