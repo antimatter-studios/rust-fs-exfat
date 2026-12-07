@@ -31,6 +31,9 @@
 #   7. The unit tier's output budget in chores.yml is the one
 #      docs/TESTING.md states, and it holds a quiet macOS run with three of
 #      libtest's slow-test notices (#252).
+#   8. THE RELEASE GATE IS THE BRANCH GATE: release.yml calls ci.yml on the
+#      tag's commit and keeps no test job of its own, and ci.yml is
+#      callable.
 #
 #   bash tests/scripts/test-ci-profile.sh
 set -uo pipefail
@@ -253,7 +256,7 @@ package_workflows = {**workflows, "release.yml": load(".github/workflows/release
 compiler_jobs = {
     "ci.yml": ("vm", "test-arm64"),
     "fuzz.yml": ("fuzz",),
-    "release.yml": ("test", "publish"),
+    "release.yml": ("publish",),
 }
 for filename, doc in package_workflows.items():
     package_jobs = doc.get("jobs") or {}
@@ -276,6 +279,21 @@ for filename, doc in package_workflows.items():
     wrapper = str((doc.get("env") or {}).get("CI_APT_WRAPPER", ""))
     if wrapper != "sudo":
         problems.append(f"{filename} must set CI_APT_WRAPPER to sudo, not {wrapper!r}")
+
+# 8. THE RELEASE GATE IS THE BRANCH GATE: release.yml calls ci.yml on the
+# tag's commit and keeps no test job of its own, and ci.yml is callable. A
+# release gate copied beside the branch gate drifts, and checks less while
+# still reporting green.
+release = package_workflows["release.yml"]
+release_jobs = release.get("jobs") or {}
+gate = release_jobs.get("gate") or {}
+if gate.get("uses") != "./.github/workflows/ci.yml":
+    problems.append("release.yml's gate must call ./.github/workflows/ci.yml")
+if "workflow_call" not in triggers(ci):
+    problems.append("ci.yml is not callable, so release.yml cannot run it")
+for name in ("test", "test-macos"):
+    if name in release_jobs:
+        problems.append(f"release.yml keeps its own {name} job beside the call to ci.yml")
 
 for wf_name, doc in workflows.items():
     for jname, job in (doc.get("jobs") or {}).items():
