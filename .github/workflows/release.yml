@@ -111,6 +111,10 @@ jobs:
     with:
       core-ref: v0.4.6
       toolchain: 1.95.0
+      # The Windows zips, windows-x86_64 and windows-arm64, beside the
+      # tarball: the tools as a Windows user gets them, tested on Windows by
+      # ci.yml's cli-windows jobs before anybody tags a release.
+      windows: true
 
   publish-gate:
     needs: [verify-tag, ci]
