@@ -39,5 +39,88 @@ cargo semver-checks --version >/dev/null 2>&1 ||
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/exfat-semver.XXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
 git archive "$base" | tar -x -C "$scratch"
+# THE BASELINE RESOLVES WITH THIS TREE'S DEPENDENCIES. cargo-semver-checks
+# builds the baseline in a placeholder that runs `cargo update`, and a pin
+# crates.io yanked AFTER main merged cannot resolve there:
+#
+#   error: failed to select a version for the requirement `serde = "=1.0.229"`
+#     version 1.0.229 is yanked
+#
+# That is the baseline being unbuildable, not its API having changed. Each
+# exact pin the index reports as yanked is re-pointed at the version this
+# tree's lockfile already resolved; a pin the index reports as live is left
+# alone. Only the dependencies move, and the public API this check compares
+# is the baseline's own.
+python3 - "$scratch" "$ROOT/Cargo.lock" <<'SEMVER_PINS'
+import json
+import re
+import sys
+import urllib.request
+from pathlib import Path
+
+scratch, lock = Path(sys.argv[1]), Path(sys.argv[2])
+versions = {}
+for block in lock.read_text().split("[[package]]"):
+    name = re.search(r'^name = "([^"]+)"', block, re.M)
+    version = re.search(r'^version = "([^"]+)"', block, re.M)
+    if name and version:
+        versions[name.group(1)] = version.group(1)
+
+
+def index_path(name):
+    n = name.lower()
+    if len(n) == 1:
+        return f"1/{n}"
+    if len(n) == 2:
+        return f"2/{n}"
+    if len(n) == 3:
+        return f"3/{n[0]}/{n}"
+    return f"{n[:2]}/{n[2:4]}/{n}"
+
+
+yanked = {}
+
+
+def is_yanked(name, version):
+    """Whether crates.io has yanked NAME VERSION."""
+    key = (name, version)
+    if key not in yanked:
+        url = "https://index.crates.io/" + index_path(name)
+        with urllib.request.urlopen(url, timeout=60) as response:
+            found = False
+            for line in response:
+                line = line.strip()
+                if not line:
+                    continue
+                entry = json.loads(line)
+                if entry.get("vers") == version:
+                    found = bool(entry.get("yanked"))
+                    break
+        yanked[key] = found
+    return yanked[key]
+
+
+plain = re.compile(r'^(\s*)([A-Za-z0-9_-]+)(\s*=\s*)"=([^"]+)"', re.M)
+table = re.compile(r'^(\s*)([A-Za-z0-9_-]+)(\s*=\s*\{[^}]*?version\s*=\s*)"=([^"]+)"', re.M)
+
+
+def edit(pattern, text):
+    def one(match):
+        name, pinned = match.group(2), match.group(4)
+        current = versions.get(name)
+        if not current or current == pinned or not is_yanked(name, pinned):
+            return match.group(0)
+        return f'{match.group(1)}{name}{match.group(3)}"={current}"'
+    return pattern.sub(one, text)
+
+
+for manifest in scratch.rglob("Cargo.toml"):
+    if "target" in manifest.parts:
+        continue
+    text = manifest.read_text()
+    text = edit(table, text)
+    text = edit(plain, text)
+    manifest.write_text(text)
+SEMVER_PINS
 echo "check-semver: $crate is unpublished; against main at ${base:0:12}"
 cargo semver-checks check-release --package "$crate" --baseline-root "$scratch"
