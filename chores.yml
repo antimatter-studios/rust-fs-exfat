@@ -219,6 +219,9 @@ tasks:
     cmds: ['scripts/tools.sh']
 
   fixtures:
+    # The oracle tar is built on the host, by scripts/oracle/build.sh,
+    # before the guest that only installs it is booted.
+    before: ['scripts/oracle/build.sh']
     desc: Build every test-disks/*.img fixture with its manifest and kernel listing (kernel-made, in the harness VM)
     # Up to date while the recipe is unchanged and every image exists;
     # --force rebuilds. The build's session ends with it; the shared guest
@@ -342,6 +345,9 @@ tasks:
       - 'bash ../rust-fs-core/scripts/tier.sh --refuse-skips --refuse-ignored images images 98 5100 -- cargo test --locked --profile test-opt --features cli,test-support --test integration -- images::'
       - bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored images 8
   test:oracle:
+    # The oracle tar is built on the host, by scripts/oracle/build.sh,
+    # before the guest that only installs it is booted.
+    before: ['scripts/oracle/build.sh']
     desc: 'exfatprogs judges every fixture: fsck.exfat -n and dump.exfat, every call made inside the harness VM'
     # tests/exfatprogs.rs, through tests/guest_support: one guest call per
     # image, each tagged `[oracle vm]`. --show-output keeps those lines, the
@@ -380,6 +386,9 @@ tasks:
       - 'bash ../rust-fs-core/scripts/tier.sh --refuse-skips --refuse-ignored oracle oracle 220 15550 -- scripts/test.sh --locked --profile test-opt --features cli,test-support --test integration -- exfatprogs:: --show-output'
       - bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored oracle 8
   test:kernel:
+    # The oracle tar is built on the host, by scripts/oracle/build.sh,
+    # before the guest that only installs it is booted.
+    before: ['scripts/oracle/build.sh']
     desc: 'THE KERNEL is the judge: every fixture loop-mounted read-only and walked in the guest, against the strict reader and salvage'
     # tests/kernel.rs: one `[kernel vm]` guest call per image mounts it with
     # the kernel's exfat driver and lists every path, size, mode, time and
@@ -409,6 +418,9 @@ tasks:
       - 'bash ../rust-fs-core/scripts/tier.sh --refuse-skips --refuse-ignored kernel kernel 186 14150 -- scripts/test.sh --locked --profile test-opt --features cli,test-support --test integration -- kernel:: --show-output'
       - bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored kernel 9
   test:third:
+    # The oracle tar is built on the host, by scripts/oracle/build.sh,
+    # before the guest that only installs it is booted.
+    before: ['scripts/oracle/build.sh']
     desc: 'CROSS-VALIDATION: pinned guest-built relan/exfat checks fixtures and both write directions at both sector geometries'
     # tests/third.rs: relan/exfat's FUSE driver, exfatattrib and exfatfsck,
     # built by scripts/vm-setup.sh at the commit tests/walk_support pins.
@@ -457,6 +469,9 @@ tasks:
       - 'bash ../rust-fs-core/scripts/tier.sh --refuse-skips --refuse-ignored oracle-macos oracle-macos 405 18700 -- bash scripts/test-oracle.sh'
       - bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored oracle-macos 25
   test:vm:
+    # The oracle tar is built on the host, by scripts/oracle/build.sh,
+    # before the guest that only installs it is booted.
+    before: ['scripts/oracle/build.sh']
     desc: 'Every Linux tier, compiled and run INSIDE the harness VM: how a Mac runs the Linux suite'
     # LOCAL, AND NOT A CI JOB. CI ran this whole suite a second time inside the
     # guest, and every test it runs already runs in CI's own jobs, so it
@@ -514,6 +529,9 @@ tasks:
           ../fs-linux-test-harness/scripts/vm.sh guest-test $guest_args
       - bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored vm 388
   test:
+    # The oracle tar is built on the host, by scripts/oracle/build.sh,
+    # before the guest that only installs it is booted.
+    before: ['scripts/oracle/build.sh']
     desc: 'Everything, as CI runs it: natively on Linux; on a Mac, the Linux tiers in the VM and the macOS oracle here'
     # WE RUN THE LINUX TESTS ON LINUX. On a Linux host that is this host. On
     # a Mac there is no exfat kernel driver, no loop mount and no exfatprogs,
@@ -536,6 +554,9 @@ tasks:
         "{{.CHORE_EXE}}" test:package
         "{{.CHORE_EXE}}" test:scripts
   test:native:
+    # The oracle tar is built on the host, by scripts/oracle/build.sh,
+    # before the guest that only installs it is booted.
+    before: ['scripts/oracle/build.sh']
     desc: 'The suite on this (Linux) host: unit, images, and the exfatprogs, kernel and relan/exfat oracles in the guest, then package and scripts'
     cmds: ['chore test:unit', 'chore test:images', 'chore test:oracle', 'chore test:kernel', 'chore test:third', 'chore test:package', 'chore test:scripts']
   fuzz:

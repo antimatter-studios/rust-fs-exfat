@@ -1,0 +1,39 @@
+# relan/exfat at the pinned commit, built once in a container instead of in the
+# guest.
+#
+# The guest is Debian 12 and so is this build, so the tools it installs run
+# there unchanged: no chroot, and the tree is the one prefix.
+#
+# What it removes from the guest: git, make, autoconf, automake and libfuse-dev,
+# and the build itself. The guest keeps libfuse2, which the built
+# mount.exfat-fuse links against.
+
+ARG pin=1264da3d59840434c657e2199d9c8248355940a6
+ARG JOBS=4
+
+FROM debian:bookworm AS build
+ENV DEBIAN_FRONTEND=noninteractive
+ARG pin
+ARG JOBS
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
+        exfatprogs e2fsprogs util-linux coreutils python3 curl gcc libc6-dev \
+        pkg-config git make autoconf automake libfuse-dev ca-certificates \
+        >/dev/null \
+    && rm -rf /var/lib/apt/lists/*
+RUN set -eu; \
+    git init --quiet /src; \
+    git -C /src remote add origin https://github.com/relan/exfat.git; \
+    git -C /src fetch --quiet --depth 1 origin "$pin"; \
+    git -C /src checkout --quiet FETCH_HEAD; \
+    test "$(git -C /src rev-parse HEAD)" = "$pin" || { \
+        echo "relan/exfat is not at $pin" >&2; \
+        exit 1; \
+    }
+RUN cd /src \
+    && autoreconf --install >/dev/null 2>&1 \
+    && ./configure --prefix=/out/opt/relan-exfat >/dev/null \
+    && make -j"$JOBS" >/dev/null \
+    && make install >/dev/null
+RUN test -x /out/opt/relan-exfat/sbin/mount.exfat-fuse \
+    && test -x /out/opt/relan-exfat/sbin/exfatfsck
+LABEL oracle.version="${pin}"
