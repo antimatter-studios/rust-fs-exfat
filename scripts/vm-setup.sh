@@ -42,8 +42,11 @@ set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 
 apt-get update -qq
-apt-get install -y -qq exfatprogs e2fsprogs util-linux coreutils python3 curl gcc libc6-dev pkg-config \
-    git make autoconf automake libfuse-dev >/dev/null
+# NOTHING HERE BUILDS: relan/exfat arrives as the tar below, compiled once in
+# a container (scripts/oracle/build.sh). git, make, autoconf, automake and
+# libfuse-dev were build-only; libfuse2 is what the built binary links against.
+apt-get install -y -qq exfatprogs e2fsprogs util-linux coreutils python3 curl \
+    gcc libc6-dev pkg-config libfuse2 >/dev/null
 modprobe loop
 modprobe fuse
 modprobe exfat || {
@@ -80,25 +83,21 @@ done
 #
 # Idempotent by the stamp, written last, which holds the commit built. A
 # shallow fetch OF THE COMMIT, which `git clone --branch` cannot express.
-RELAN_PIN=1264da3d59840434c657e2199d9c8248355940a6
-RELAN_REPO=https://github.com/relan/exfat.git
-RELAN_SRC=/var/lib/rust-fs-exfat-relan
+# THE REPOSITORY'S OWN PATH IN THE GUEST, where the harness mounts this
+# checkout. The pin is read from it, so there is one declaration of it.
+REPO=/repo
 RELAN_PREFIX=/opt/relan-exfat
+RELAN_PIN="$(cat "$REPO/scripts/oracle/relan-exfat.pin")"
 relan_stamp="$RELAN_PREFIX/relan-exfat.pin"
 if [ "$(cat "$relan_stamp" 2>/dev/null || true)" != "$RELAN_PIN" ]; then
-    echo "vm-setup: building relan/exfat $RELAN_PIN"
-    rm -rf "$RELAN_SRC" "$RELAN_PREFIX"
-    git init --quiet "$RELAN_SRC"
-    git -C "$RELAN_SRC" remote add origin "$RELAN_REPO"
-    git -C "$RELAN_SRC" fetch --quiet --depth 1 origin "$RELAN_PIN"
-    git -C "$RELAN_SRC" checkout --quiet FETCH_HEAD
-    [ "$(git -C "$RELAN_SRC" rev-parse HEAD)" = "$RELAN_PIN" ] || {
-        echo "vm-setup: relan/exfat is not at $RELAN_PIN" >&2
+    oracle_tar="${FLTH_ORACLE_TAR:-/repo/.oracle/relan-exfat-${RELAN_PIN:0:7}.tar}"
+    [ -f "$oracle_tar" ] || {
+        echo "vm-setup: $oracle_tar is not there. Build it once with" >&2
+        echo "          scripts/oracle/build.sh, or pass FLTH_ORACLE_TAR." >&2
         exit 1
     }
-    (cd "$RELAN_SRC" && autoreconf --install >/dev/null 2>&1 &&
-        ./configure --prefix="$RELAN_PREFIX" >/dev/null &&
-        make -j"$(nproc)" >/dev/null && make install >/dev/null)
+    rm -rf "$RELAN_PREFIX"
+    tar -xf "$oracle_tar" -C /
     printf '%s\n' "$RELAN_PIN" > "$relan_stamp"
 fi
 for tool in mount.exfat-fuse exfatfsck; do

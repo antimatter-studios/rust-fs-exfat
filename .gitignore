@@ -5,3 +5,4 @@
 /test-disks/*.dmg
 /.vm-share/
 /test-disks/*.img.*
+.oracle/
