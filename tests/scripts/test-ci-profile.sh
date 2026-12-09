@@ -286,7 +286,7 @@ for filename, doc in package_workflows.items():
 # still reporting green.
 release = package_workflows["release.yml"]
 release_jobs = release.get("jobs") or {}
-gate = release_jobs.get("gate") or {}
+gate = release_jobs.get("ci") or {}
 if gate.get("uses") != "./.github/workflows/ci.yml":
     problems.append("release.yml's gate must call ./.github/workflows/ci.yml")
 if "workflow_call" not in triggers(ci):
