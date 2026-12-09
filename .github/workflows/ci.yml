@@ -284,10 +284,9 @@ jobs:
         if: runner.os != 'Windows'
         # The newest release, checksum-verified by core's action, which
         # names the asset and the arch. chores.yml holds the floor.
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
+      - uses: ./rust-fs-exfat/.github/actions/rust
         with:
           toolchain: 1.95.0
-          components: clippy, rustfmt
       - name: Host tools for lint
         # PyYAML for rust-fs-core's ci-gate.sh, ripgrep for check-read-only.sh
         # and check-provenance.sh. `chore tools` (#120) takes this over.
@@ -432,7 +431,7 @@ jobs:
       - name: Install chore
         uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
+      - uses: ./rust-fs-exfat/.github/actions/rust
         with:
           toolchain: 1.95.0
       # DOWNLOADS ONLY, NEVER A BUILD DIRECTORY. A cached target/ held every
@@ -704,7 +703,7 @@ jobs:
       - name: Install chore
         uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
+      - uses: ./rust-fs-exfat/.github/actions/rust
         with:
           toolchain: 1.95.0
       # DOWNLOADS ONLY, NEVER A BUILD DIRECTORY. A cached target/ held every
@@ -810,10 +809,9 @@ jobs:
       - name: Install chore
         uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
+      - uses: ./rust-fs-exfat/.github/actions/rust
         with:
           toolchain: 1.95.0
-          components: clippy, rustfmt
       - name: Host tools for lint
         run: |
           set -euo pipefail
@@ -933,7 +931,7 @@ jobs:
       - name: Install chore
         uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
+      - uses: ./rust-fs-exfat/.github/actions/rust
         with:
           toolchain: 1.95.0
       # DOWNLOADS ONLY, NEVER A BUILD DIRECTORY. A cached target/ held every
@@ -1069,7 +1067,7 @@ jobs:
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
+      - uses: ./rust-fs-exfat/.github/actions/rust
         with:
           toolchain: 1.95.0
       - name: Install cargo-semver-checks
@@ -1255,7 +1253,7 @@ jobs:
       - name: Install chore
         uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
+      - uses: ./rust-fs-exfat/.github/actions/rust
         with:
           toolchain: 1.95.0
       # DOWNLOADS ONLY, NEVER A BUILD DIRECTORY. A cached target/ held every
