@@ -32,20 +32,20 @@ required-features = ["cli"]
 
 [dependencies]
 rust-fs-core = { version = "=0.5.1", features = ["layers"] }
-serde = { version = "=1.0.230", features = ["derive"] }
-sha2 = "=0.10.9"
+serde = { version = "1.0.230", features = ["derive"] }
+sha2 = "0.10.9"
 
 # The mount list on macOS (src/capi.rs). MIT/Apache-2.0, already in the tree.
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
 
 [dev-dependencies]
-unicode-normalization = "=0.1.24"
-serde_json = "=1.0.157"
+unicode-normalization = "0.1.24"
+serde_json = "1.0.157"
 
 # Native copy-on-write snapshots for test images.
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dev-dependencies]
-libc = "=0.2.191"
+libc = "0.2.191"
 
 [workspace]
 exclude = ["fuzz"]
