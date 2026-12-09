@@ -1,0 +1,104 @@
+# The pinned Rust, kept and reused.
+#
+# Our own runners start empty, so every job installed Rust again. Here the
+# installed toolchain and the cargo commands are kept under a key made of the
+# version, its parts, the system and this file. A change to any of them is
+# another key, so a new Rust needs no new runner.
+#
+#   found      restore it, check that it works, and do nothing else
+#   not found  install it (minimal: no documentation), as every job did before
+#   saved      only by a push to main, so a pull request can change nothing
+#              that a later job uses
+#
+# GitHub's own machines come with rustup and install in seconds, so they always
+# install. The kept copy is still unpacked to the runner's disk.
+name: Rust
+description: The pinned Rust toolchain, restored when a run on main has kept it
+inputs:
+  toolchain:
+    description: The exact version, such as 1.95.0
+    required: true
+  components:
+    description: Extra components, separated by commas
+    default: clippy, rustfmt
+  targets:
+    description: Extra targets, separated by commas
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Where Rust is kept
+      id: kept
+      if: runner.environment == 'self-hosted'
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        TOOLCHAIN: ${{ inputs.toolchain }}
+        COMPONENTS: ${{ inputs.components }}
+        TARGETS: ${{ inputs.targets }}
+      run: |
+        parts="$(printf '%s+%s' "$COMPONENTS" "$TARGETS" | tr -d ' ' | tr ',' '_')"
+        echo "key=rust-$TOOLCHAIN-$parts" >> "$GITHUB_OUTPUT"
+        echo "start=$(date +%s)" >> "$GITHUB_OUTPUT"
+        echo "written=$(awk '{for (i = 2; i <= NF; i++) if ($i ~ /^wbytes=/) {sub("wbytes=", "", $i); s += $i}} END {printf "%.0f", s}' /sys/fs/cgroup/io.stat 2>/dev/null)" >> "$GITHUB_OUTPUT"
+    - name: Restore Rust
+      id: restore
+      if: runner.environment == 'self-hosted'
+      uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+      with:
+        path: |
+          ~/.rustup/toolchains
+          ~/.rustup/update-hashes
+          ~/.rustup/settings.toml
+          ~/.cargo/bin
+        key: ${{ steps.kept.outputs.key }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-fs-exfat/.github/actions/rust/action.yml') }}
+    - name: Check the restored Rust
+      id: check
+      if: steps.restore.outputs.cache-hit == 'true'
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        TOOLCHAIN: ${{ inputs.toolchain }}
+        RUSTUP_TOOLCHAIN: ${{ inputs.toolchain }}
+      run: |
+        bin="$HOME/.cargo/bin"
+        if [ "$("$bin/rustc" -vV | sed -n 's/^release: //p')" = "$TOOLCHAIN" ] &&
+           "$bin/cargo" --version; then
+          echo "works=yes" >> "$GITHUB_OUTPUT"
+          echo "$bin" >> "$GITHUB_PATH"
+          echo "CARGO_HOME=$HOME/.cargo" >> "$GITHUB_ENV"
+          echo "CARGO_INCREMENTAL=0" >> "$GITHUB_ENV"
+        else
+          echo "the restored Rust does not work, so it is installed instead"
+        fi
+    - name: Install Rust
+      if: steps.check.outputs.works != 'yes'
+      uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
+      with:
+        toolchain: ${{ inputs.toolchain }}
+        components: ${{ inputs.components }}
+        targets: ${{ inputs.targets }}
+    - name: Keep Rust for later jobs
+      if: >-
+        runner.environment == 'self-hosted' && steps.check.outputs.works != 'yes' &&
+        steps.restore.outputs.cache-hit != 'true' &&
+        github.event_name == 'push' && github.ref == 'refs/heads/main'
+      uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+      with:
+        path: |
+          ~/.rustup/toolchains
+          ~/.rustup/update-hashes
+          ~/.rustup/settings.toml
+          ~/.cargo/bin
+        key: ${{ steps.restore.outputs.cache-primary-key }}
+    - name: What it cost
+      if: runner.environment == 'self-hosted'
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        START: ${{ steps.kept.outputs.start }}
+        WRITTEN: ${{ steps.kept.outputs.written }}
+        WORKS: ${{ steps.check.outputs.works }}
+      run: |
+        now="$(awk '{for (i = 2; i <= NF; i++) if ($i ~ /^wbytes=/) {sub("wbytes=", "", $i); s += $i}} END {printf "%.0f", s}' /sys/fs/cgroup/io.stat 2>/dev/null)"
+        echo "rust: $([ "$WORKS" = yes ] && echo restored || echo installed) in $(( $(date +%s) - START )) s, size $(du -sm "$HOME/.rustup/toolchains" 2>/dev/null | cut -f1) MB, all disks $(( (${now:-0} - ${WRITTEN:-0}) / 1000000 )) MB so far"

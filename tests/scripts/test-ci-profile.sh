@@ -247,7 +247,7 @@ for name in gated:
                 set(call[4:]) != packages or "if" in st[tools]):
             problems.append(f"{name} must check {sorted(packages)} before refreshing apt")
     if not any(
-        "dtolnay/rust-toolchain@" in s.get("uses", "")
+        s.get("uses", "") == "./rust-fs-exfat/.github/actions/rust"
         and str(s.get("with", {}).get("toolchain")) == "1.95.0" for s in st
     ):
         problems.append(f"{name} must bootstrap the pinned Rust toolchain explicitly")
