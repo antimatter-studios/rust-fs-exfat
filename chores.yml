@@ -93,9 +93,12 @@ vars:
   # ref, as rust-fs-ext4 has them.
   FS_CORE_URL: https://github.com/antimatter-studios/rust-fs-core.git
   # This pins the shared tier and lint scripts to rust-fs-core #557, which
-  # introduced the 10% allowance and the agent-core v11 check. The crate
-  # dependency in Cargo.toml is pinned separately.
-  FS_CORE_REF: e033ec9ced4089707fbba0c38d8b19d2d8ae43f0
+  # introduced the 10% allowance and the agent-core v11 check, and carries
+  # core's #599 package script every job now runs in place. It is core's
+  # `main` branch: a sibling is a branch, never a tag and never a commit, so
+  # this names `main` rather than the commit it pointed at on the day. The
+  # crate dependency in Cargo.toml is pinned separately.
+  FS_CORE_REF: main
   LINUX_HARNESS_URL: https://github.com/antimatter-studios/fs-linux-test-harness.git
   # Every consumer uses the shared guest; no host-directory opt-in is needed.
   # v0.7.1 disables guest auto-updates on every boot, defaults builds to one
@@ -170,12 +173,14 @@ tasks:
 
   siblings:
     desc: Check out the sibling repos this crate tests against, at their pinned refs
-    # rust-fs-ext4's task. init + fetch-by-ref rather than clone: a ref may
-    # be a bare commit, which `git clone --branch` cannot name. REFUSES TO
-    # MOVE A DIRTY SIBLING, and treats a pin as a FLOOR: a sibling at or
-    # ahead of its pin is left on whatever branch it is on, because one copy
-    # is shared by every crate on the machine. Only a main below the pin is
-    # fast-forwarded; anything else is reported for a person to move.
+    # rust-fs-ext4's task. init + fetch-by-ref rather than clone, so the
+    # fetch and the floor read the same pin: the name (`main`, or the
+    # harness's `latest`) is fetched and resolved to the commit the floor
+    # compares. REFUSES TO MOVE A DIRTY SIBLING, and treats a pin as a
+    # FLOOR: a sibling at or ahead of its pin is left on whatever branch it
+    # is on, because one copy is shared by every crate on the machine. Only a
+    # main below the pin is fast-forwarded; anything else is reported for a
+    # person to move.
     #
     # Resolve siblings from this checkout's parent so worktree-local sibling
     # symlinks work just like siblings beside the main checkout.
@@ -202,8 +207,12 @@ tasks:
             fi
             git -C "$dir" fetch --quiet origin main "+refs/tags/$ref:refs/tags/$ref" 2>/dev/null ||
               git -C "$dir" fetch --quiet origin main "$ref"
+            # A tag fetched by name lands in FETCH_HEAD, not in refs/tags, and
+            # a branch fetched by name lands there too: FETCH_HEAD is the
+            # commit this pin names, which is what the floor compares.
+            pin="$(git -C "$dir" rev-parse 'FETCH_HEAD^{commit}')"
             current="$(git -C "$dir" rev-parse --abbrev-ref HEAD)"
-            if git -C "$dir" merge-base --is-ancestor "$ref" HEAD; then
+            if git -C "$dir" merge-base --is-ancestor "$pin" HEAD; then
               echo "siblings: $name at or ahead of $ref (on $current)"
             elif [ "$current" = "main" ] && git -C "$dir" merge --ff-only --quiet origin/main 2>/dev/null; then
               echo "siblings: $name fast-forwarded to $(git -C "$dir" rev-parse --short HEAD)"
