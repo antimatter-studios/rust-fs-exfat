@@ -147,7 +147,7 @@ jobs:
           git clone --depth 1 --branch "$(pin FS_CORE_REF)" "$(pin FS_CORE_URL)" ../rust-fs-core
 
       - name: C toolchain for the gated runner
-        run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
+        run: bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
         with:
           toolchain: 1.95.0

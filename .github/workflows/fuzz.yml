@@ -78,11 +78,11 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
-          ref: e033ec9ced4089707fbba0c38d8b19d2d8ae43f0
+          ref: 33212d41df9e2d62ad3f5f14484e4a30b1857069
           persist-credentials: false
           path: rust-fs-core
       - name: C toolchain for the gated runner
-        run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
+        run: bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: Install chore
         uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'

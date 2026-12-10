@@ -69,8 +69,6 @@ jobs:
       - name: The fixtures key
         id: key
         run: echo "key=$(scripts/fixtures-key.sh)" >> "$GITHUB_OUTPUT"
-      - name: C toolchain for the gated runner
-        run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: Install chore
         uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
@@ -85,6 +83,9 @@ jobs:
           toolchain: 1.95.0
       - name: chore siblings
         run: chore siblings
+      # Core's one copy, run in place from the sibling `chore siblings` put there.
+      - name: C toolchain for the gated runner
+        run: bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: Upstream virtiofsd 1.14.0
         # The tag must match LINUX_HARNESS_REF in chores.yml.
         uses: antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@latest

@@ -191,7 +191,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
-          ref: e033ec9ced4089707fbba0c38d8b19d2d8ae43f0
+          ref: 33212d41df9e2d62ad3f5f14484e4a30b1857069
           persist-credentials: false
           path: rust-fs-core
       - name: Classify the change
@@ -274,11 +274,11 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
-          ref: e033ec9ced4089707fbba0c38d8b19d2d8ae43f0
+          ref: 33212d41df9e2d62ad3f5f14484e4a30b1857069
           persist-credentials: false
           path: rust-fs-core
       - name: Stock runner tools
-        run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" perl build-essential python3-venv ripgrep time
+        run: bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" perl build-essential python3-venv ripgrep time
       - name: Install chore
         uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
@@ -423,11 +423,11 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
-          ref: e033ec9ced4089707fbba0c38d8b19d2d8ae43f0
+          ref: 33212d41df9e2d62ad3f5f14484e4a30b1857069
           persist-credentials: false
           path: rust-fs-core
       - name: C toolchain for the gated runner
-        run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
+        run: bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: Install chore
         uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
@@ -614,7 +614,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
-          ref: e033ec9ced4089707fbba0c38d8b19d2d8ae43f0
+          ref: 33212d41df9e2d62ad3f5f14484e4a30b1857069
           persist-credentials: false
           path: rust-fs-core
       - name: Install chore
@@ -695,11 +695,11 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
-          ref: e033ec9ced4089707fbba0c38d8b19d2d8ae43f0
+          ref: 33212d41df9e2d62ad3f5f14484e4a30b1857069
           persist-credentials: false
           path: rust-fs-core
       - name: Stock runner tools
-        run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" perl build-essential
+        run: bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" perl build-essential
       - name: Install chore
         uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
@@ -798,14 +798,15 @@ jobs:
       # peak is the job's and not one step's.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
-      - name: C toolchain for the gated runner
-        run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
-          ref: e033ec9ced4089707fbba0c38d8b19d2d8ae43f0
+          ref: 33212d41df9e2d62ad3f5f14484e4a30b1857069
           persist-credentials: false
           path: rust-fs-core
+      # Core's one copy, run in place from the checkout above.
+      - name: C toolchain for the gated runner
+        run: bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: Install chore
         uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
@@ -815,7 +816,7 @@ jobs:
       - name: Host tools for lint
         run: |
           set -euo pipefail
-          bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" ripgrep
+          bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" ripgrep
           python3 -m venv "$RUNNER_TEMP/python"
           "$RUNNER_TEMP/python/bin/pip" install --quiet PyYAML==6.0.3
           echo "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
@@ -925,7 +926,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
-          ref: e033ec9ced4089707fbba0c38d8b19d2d8ae43f0
+          ref: 33212d41df9e2d62ad3f5f14484e4a30b1857069
           persist-credentials: false
           path: rust-fs-core
       - name: Install chore
@@ -1055,11 +1056,11 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
-          ref: e033ec9ced4089707fbba0c38d8b19d2d8ae43f0
+          ref: 33212d41df9e2d62ad3f5f14484e4a30b1857069
           persist-credentials: false
           path: rust-fs-core
       - name: Stock runner tools
-        run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" perl build-essential pkg-config libssl-dev python3-venv ripgrep
+        run: bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" perl build-essential pkg-config libssl-dev python3-venv ripgrep
       - name: Install chore
         uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
@@ -1245,11 +1246,11 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
-          ref: e033ec9ced4089707fbba0c38d8b19d2d8ae43f0
+          ref: 33212d41df9e2d62ad3f5f14484e4a30b1857069
           persist-credentials: false
           path: rust-fs-core
       - name: Stock runner tools
-        run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" perl build-essential
+        run: bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" perl build-essential
       - name: Install chore
         uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'

@@ -76,6 +76,23 @@ def triggers(doc):
 def steps(job):
     return job.get("steps") or []
 
+def core_checkout(steps):
+    """The index of the step that puts ../rust-fs-core on disk, or -1.
+
+    `chore siblings` checks it out beside this repository, and a job with no
+    chore checks it out with actions/checkout; the package guard is core's
+    script, run in place, so it needs one of these first.
+    """
+    for i, step in enumerate(steps):
+        if (step.get("run") or "").strip() == "chore siblings":
+            return i
+        if step.get("name") == "clone rust-fs-core sibling":
+            return i
+        if (str(step.get("uses", "")).startswith("actions/checkout@")
+                and str((step.get("with") or {}).get("repository", "")) == "antimatter-studios/rust-fs-core"):
+            return i
+    return -1
+
 def chore_tasks(run):
     return re.findall(r"(?:^|[\s;&|(])chore\s+([a-z][a-z0-9:-]*)", run or "")
 
@@ -243,9 +260,12 @@ for name in gated:
             if not any("actions/setup-node@" in s.get("uses", "") for s in st):
                 problems.append("wasm must install Node explicitly")
         call = run.split()
-        if (call[:4] != ["bash", "scripts/ci-ensure-packages.sh", "--via", '"$CI_APT_WRAPPER"'] or
+        if (call[:4] != ["bash", "../rust-fs-core/scripts/ci-ensure-packages.sh", "--via", '"$CI_APT_WRAPPER"'] or
                 set(call[4:]) != packages or "if" in st[tools]):
             problems.append(f"{name} must check {sorted(packages)} before refreshing apt")
+        # Core's copy, run in place: the sibling must be on disk first.
+        if not 0 <= core_checkout(st) < tools:
+            problems.append(f"{name} must check stock runner tools after the core checkout")
     if not any(
         s.get("uses", "") == "./rust-fs-exfat/.github/actions/rust"
         and str(s.get("with", {}).get("toolchain")) == "1.95.0" for s in st
@@ -265,10 +285,15 @@ for filename, doc in package_workflows.items():
     if filename == "ci.yml":
         expected.append(("test-arm64", "Host tools for lint", "ripgrep"))
     for job, name, packages in expected:
-        matches = [step for step in steps(package_jobs.get(job, {})) if step.get("name") == name]
-        call = f'bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" {packages}'
+        st = steps(package_jobs.get(job, {}))
+        matches = [step for step in st if step.get("name") == name]
+        call = f'bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" {packages}'
         if len(matches) != 1 or "if" in matches[0] or call not in matches[0].get("run", "").splitlines():
             problems.append(f"{filename} {job}: {name} must run {call} on all its Linux runners")
+        # Core's copy, run in place: the sibling must be on disk first.
+        at = next((i for i, step in enumerate(st) if step.get("name") == name), -1)
+        if not 0 <= core_checkout(st) < at:
+            problems.append(f"{filename} {job}: {name} must run after the core checkout")
     for job, spec in package_jobs.items():
         for step in steps(spec):
             if re.search(r"\bapt(?:-get)?\s+(?:install|update)\b", step.get("run") or ""):
