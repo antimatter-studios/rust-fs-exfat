@@ -74,10 +74,10 @@ name: ci
 #
 # THE LAYOUT. Each job checks this repository out into rust-fs-exfat/ and
 # rust-fs-core into rust-fs-core/ beside it, at chores.yml's FS_CORE_REF,
-# because chores.yml runs rust-fs-core's scripts in place from
-# ../rust-fs-core. That tooling ref is v0.4.6, whose ci-gate accepts the
-# cancelled ordinary-PR condition and whose agents-core-check.sh expects
-# agent-core v10; the crate dependency in
+# which is core's `main` branch, because chores.yml runs rust-fs-core's
+# scripts in place from ../rust-fs-core. The branch carries the ci-gate
+# that accepts the cancelled ordinary-PR condition and the
+# agents-core-check.sh that expects agent-core v11; the crate dependency in
 # Cargo.toml is pinned separately. `chore siblings` (#120) replaces that second checkout.
 # Every `run:` runs in rust-fs-exfat/ (`defaults` below).
 
@@ -191,7 +191,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
-          ref: 33212d41df9e2d62ad3f5f14484e4a30b1857069
+          ref: main
           persist-credentials: false
           path: rust-fs-core
       - name: Classify the change
@@ -274,7 +274,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
-          ref: 33212d41df9e2d62ad3f5f14484e4a30b1857069
+          ref: main
           persist-credentials: false
           path: rust-fs-core
       - name: Stock runner tools
@@ -423,7 +423,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
-          ref: 33212d41df9e2d62ad3f5f14484e4a30b1857069
+          ref: main
           persist-credentials: false
           path: rust-fs-core
       - name: C toolchain for the gated runner
@@ -614,7 +614,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
-          ref: 33212d41df9e2d62ad3f5f14484e4a30b1857069
+          ref: main
           persist-credentials: false
           path: rust-fs-core
       - name: Install chore
@@ -695,7 +695,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
-          ref: 33212d41df9e2d62ad3f5f14484e4a30b1857069
+          ref: main
           persist-credentials: false
           path: rust-fs-core
       - name: Stock runner tools
@@ -801,7 +801,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
-          ref: 33212d41df9e2d62ad3f5f14484e4a30b1857069
+          ref: main
           persist-credentials: false
           path: rust-fs-core
       # Core's one copy, run in place from the checkout above.
@@ -926,7 +926,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
-          ref: 33212d41df9e2d62ad3f5f14484e4a30b1857069
+          ref: main
           persist-credentials: false
           path: rust-fs-core
       - name: Install chore
@@ -1056,7 +1056,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
-          ref: 33212d41df9e2d62ad3f5f14484e4a30b1857069
+          ref: main
           persist-credentials: false
           path: rust-fs-core
       - name: Stock runner tools
@@ -1246,7 +1246,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
-          ref: 33212d41df9e2d62ad3f5f14484e4a30b1857069
+          ref: main
           persist-credentials: false
           path: rust-fs-core
       - name: Stock runner tools
