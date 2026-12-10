@@ -1335,6 +1335,7 @@ jobs:
           persist-credentials: false
           path: rust-fs-exfat
       - name: Sample the memory the job holds
+        shell: bash
         run: scripts/job-memory.sh start
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -1342,7 +1343,7 @@ jobs:
           ref: e033ec9ced4089707fbba0c38d8b19d2d8ae43f0
           persist-credentials: false
           path: rust-fs-core
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
+      - uses: ./.github/actions/rust
         with:
           toolchain: 1.95.0
       - name: jq, which the suite reads every report with
@@ -1367,6 +1368,7 @@ jobs:
         run: cargo build --locked --release --features cli --quiet
       - name: The release zip, packaged and its layout checked
         id: pack
+        shell: bash
         run: |
           set -euo pipefail
           version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
@@ -1386,11 +1388,13 @@ jobs:
       # `fs.exfat IMG ls /` included. MSYS_NO_PATHCONV turns that off, so the
       # suite hands the tools Windows-form paths itself.
       - name: test:cli, the tools from the zip
+        shell: bash
         env:
           MSYS_NO_PATHCONV: "1"
         run: bash ../rust-fs-core/scripts/tier.sh --refuse-skips cli cli 20 900 -- bash scripts/test-cli.sh
       - name: Memory the job held
         if: always()
+        shell: bash
         run: scripts/job-memory.sh report 4096
 
   cli-windows-arm64-gate:
@@ -1419,6 +1423,7 @@ jobs:
           persist-credentials: false
           path: rust-fs-exfat
       - name: Sample the memory the job holds
+        shell: bash
         run: scripts/job-memory.sh start
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -1426,7 +1431,7 @@ jobs:
           ref: e033ec9ced4089707fbba0c38d8b19d2d8ae43f0
           persist-credentials: false
           path: rust-fs-core
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
+      - uses: ./.github/actions/rust
         with:
           toolchain: 1.95.0
       - name: jq, which the suite reads every report with
@@ -1451,6 +1456,7 @@ jobs:
         run: cargo build --locked --release --features cli --quiet
       - name: The release zip, packaged and its layout checked
         id: pack
+        shell: bash
         run: |
           set -euo pipefail
           version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
@@ -1470,11 +1476,13 @@ jobs:
       # `fs.exfat IMG ls /` included. MSYS_NO_PATHCONV turns that off, so the
       # suite hands the tools Windows-form paths itself.
       - name: test:cli, the tools from the zip
+        shell: bash
         env:
           MSYS_NO_PATHCONV: "1"
         run: bash ../rust-fs-core/scripts/tier.sh --refuse-skips cli cli 20 900 -- bash scripts/test-cli.sh
       - name: Memory the job held
         if: always()
+        shell: bash
         run: scripts/job-memory.sh report 4096
 
   image-safety-gate:
