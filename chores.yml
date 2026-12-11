@@ -98,7 +98,7 @@ vars:
   # `main` branch: a sibling is a branch, never a tag and never a commit, so
   # this names `main` rather than the commit it pointed at on the day. The
   # crate dependency in Cargo.toml is pinned separately.
-  FS_CORE_REF: main
+  FS_CORE_REF: latest
   LINUX_HARNESS_URL: https://github.com/antimatter-studios/fs-linux-test-harness.git
   # Every consumer uses the shared guest; no host-directory opt-in is needed.
   # v0.7.1 disables guest auto-updates on every boot, defaults builds to one
