@@ -153,6 +153,8 @@ tasks:
         --not-covered "oracle-macos: Apple tools and driver require macOS"
         --not-covered "guest-smoke: boots the harness guest, which needs KVM"
         --not-covered "test-arm64: native arm64 coverage requires an arm64 Linux host"
+        --not-covered "cli-windows-x86_64: the release zip's tools need a Windows host"
+        --not-covered "cli-windows-arm64: the release zip's tools need a Windows arm64 host"
         build test:unit lint tools fixtures test:images test:oracle test:kernel
         test:third test:vm test:package check:semver check:msrv tools:wasm
         build:wasm test:wasm test:staged-cli check:provenance test:scripts check:image-safety

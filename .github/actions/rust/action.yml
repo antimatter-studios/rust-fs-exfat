@@ -100,5 +100,8 @@ runs:
         WRITTEN: ${{ steps.kept.outputs.written }}
         WORKS: ${{ steps.check.outputs.works }}
       run: |
-        now="$(awk '{for (i = 2; i <= NF; i++) if ($i ~ /^wbytes=/) {sub("wbytes=", "", $i); s += $i}} END {printf "%.0f", s}' /sys/fs/cgroup/io.stat 2>/dev/null)"
+        # A RUNNER WITHOUT /sys/fs/cgroup HAS NO I/O FIGURE: macOS and Windows.
+        # awk exits 2 on the missing file, and a bare assignment under `set -e`
+        # made that the step's status -- job 149642119404 ended there.
+        now="$(awk '{for (i = 2; i <= NF; i++) if ($i ~ /^wbytes=/) {sub("wbytes=", "", $i); s += $i}} END {printf "%.0f", s}' /sys/fs/cgroup/io.stat 2>/dev/null || true)"
         echo "rust: $([ "$WORKS" = yes ] && echo restored || echo installed) in $(( $(date +%s) - START )) s, size $(du -sm "$HOME/.rustup/toolchains" 2>/dev/null | cut -f1) MB, all disks $(( (${now:-0} - ${WRITTEN:-0}) / 1000000 )) MB so far"

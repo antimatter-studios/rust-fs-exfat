@@ -15,7 +15,7 @@ exclude = ["fuzz", "tmp", "dist"]
 # dotted name the multi-call binary answers to, and its man section. The
 # binary's own `generate names` lists exactly these.
 [package.metadata.package-cli]
-names = { "fs.exfat" = 1, "fsck.exfat" = 8 }
+names = { "fs.exfat" = 1, "fsck.exfat" = 8, "mkfs.exfat" = 8 }
 licenses = ["LICENSE"]
 [lib]
 name = "fs_exfat"
