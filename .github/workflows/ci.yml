@@ -1343,7 +1343,7 @@ jobs:
           ref: e033ec9ced4089707fbba0c38d8b19d2d8ae43f0
           persist-credentials: false
           path: rust-fs-core
-      - uses: ./.github/actions/rust
+      - uses: ./rust-fs-exfat/.github/actions/rust
         with:
           toolchain: 1.95.0
       - name: jq, which the suite reads every report with
@@ -1431,7 +1431,7 @@ jobs:
           ref: e033ec9ced4089707fbba0c38d8b19d2d8ae43f0
           persist-credentials: false
           path: rust-fs-core
-      - uses: ./.github/actions/rust
+      - uses: ./rust-fs-exfat/.github/actions/rust
         with:
           toolchain: 1.95.0
       - name: jq, which the suite reads every report with
