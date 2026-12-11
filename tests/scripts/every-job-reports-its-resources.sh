@@ -36,6 +36,8 @@ for path in sorted(glob.glob('.github/workflows/*.yml')):
             bad.append(f'{path} job {name}: no "Sample the memory the job holds" step')
         if 'report-peak-memory.sh' not in text:
             bad.append(f'{path} job {name}: no "Report what the job held" step')
-print('\n'.join(bad))
+if bad:
+    print('\n'.join(bad), file=sys.stderr)
 sys.exit(bool(bad))
 PY
+echo "every-job-reports-its-resources: all checks passed"
