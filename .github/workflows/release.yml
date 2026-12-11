@@ -61,6 +61,10 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
+      # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
+      # step, and the report at the end stops it.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - name: compare tag against the manifest
         run: |
           set -euo pipefail
@@ -71,6 +75,11 @@ jobs:
             exit 1
           fi
           echo "tag and Cargo.toml agree on $crate_ver"
+      # WHAT THE JOB HELD, memory and disk, even when a step failed: the
+      # reading worth having is the one from the run that went wrong.
+      - name: Report what the job held
+        if: ${{ !cancelled() }}
+        run: bash scripts/report-peak-memory.sh
 
   # THE RELEASE GATE IS THE BRANCH GATE. Call it, do not copy it: this
   # workflow carried its own copy of the Linux gate and the macOS oracle,
@@ -140,6 +149,10 @@ jobs:
         with:
           persist-credentials: false
 
+      # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
+      # step, and the report at the end stops it.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       # The path dependency, at the ref chores.yml pins (read from there
       # rather than restated; chore itself has no build for every runner
       # this job uses).
@@ -204,3 +217,8 @@ jobs:
         if: steps.already.outputs.published == 'false'
         with:
           subject-path: target/package/*.crate
+      # WHAT THE JOB HELD, memory and disk, even when a step failed: the
+      # reading worth having is the one from the run that went wrong.
+      - name: Report what the job held
+        if: ${{ !cancelled() }}
+        run: bash scripts/report-peak-memory.sh

@@ -326,6 +326,11 @@ for wf_name, doc in workflows.items():
             if "runner-gate.antimatter-studios.com" in str(s.get("run", "")):
                 problems.append(f"{wf_name} {jname} still picks a runner by hand")
 READY = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
+def is_resource_step(step):
+    """The sampler and the report every job runs (every-job-reports-its-resources.sh
+    guards them). They time and measure the job, so they are not part of what it checks."""
+    run = str(step.get("run", ""))
+    return run.endswith("job-memory.sh start") or run.endswith("report-peak-memory.sh")
 def without_draft_guard(condition):
     """The job's condition, less the draft switch in front of it. The switch
     decides whether a runner is allocated, not whether the job runs for a
@@ -345,7 +350,7 @@ def image_safety_problem(job):
     for step in steps(job):
         if "continue-on-error" in step:
             return "image-safety step must not set continue-on-error"
-        if "if" in step:
+        if "if" in step and not is_resource_step(step):
             return "image-safety step condition can skip a required check"
     if not any(step.get("run") == "bash scripts/test-image-safety.sh" for step in steps(job)):
         return "ci.yml must run the image-safety test in its required image-safety job"
@@ -458,7 +463,7 @@ if len(verdict) != 1 or str(verdict[0].get("if", "")).replace("${{", "").replace
     problems.append("checks has no last step that fails the job unless every check's outcome is success")
 elif any(f"steps.{cid}.outcome" not in str(verdict[0].get("env", "")) for cid in CHECKS):
     problems.append("the checks verdict step does not read every check's outcome")
-elif cst[-1] is not verdict[0]:
+elif [s for s in cst if not is_resource_step(s)][-1] is not verdict[0]:
     problems.append("the checks verdict step is not the last step")
 # Every command the six old jobs ran is still run, and exactly once, in the checks job.
 runs_text = "\n".join(str(s.get("run", "")) for s in cst)

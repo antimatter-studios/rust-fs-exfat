@@ -188,6 +188,10 @@ jobs:
           persist-credentials: false
           path: rust-fs-exfat
           fetch-depth: 0
+      # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
+      # step, and the report at the end stops it.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: antimatter-studios/rust-fs-core
@@ -242,6 +246,11 @@ jobs:
           profile="$(bash scripts/ci-plan.sh profile "$EVENT" "$TITLE" "$CODE")"
           echo "profile=$profile ($EVENT, code=$CODE)"
           echo "profile=$profile" >> "$GITHUB_OUTPUT"
+      # WHAT THE JOB HELD, memory and disk, even when a step failed: the
+      # reading worth having is the one from the run that went wrong.
+      - name: Report what the job held
+        if: ${{ !cancelled() }}
+        run: bash scripts/report-peak-memory.sh
 
   unit-gate:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -371,6 +380,11 @@ jobs:
           set -o pipefail
           mkdir -p tmp/logs
           scripts/job-memory.sh report 4096 2>&1 | tee tmp/logs/job-memory.txt
+      # WHAT THE JOB HELD, memory and disk, even when a step failed: the
+      # reading worth having is the one from the run that went wrong.
+      - name: Report what the job held
+        if: ${{ !cancelled() }}
+        run: bash scripts/report-peak-memory.sh
 
   vm-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
@@ -574,6 +588,11 @@ jobs:
           set -o pipefail
           mkdir -p tmp/logs
           scripts/job-memory.sh report 4096 2>&1 | tee tmp/logs/job-memory.txt
+      # WHAT THE JOB HELD, memory and disk, even when a step failed: the
+      # reading worth having is the one from the run that went wrong.
+      - name: Report what the job held
+        if: ${{ !cancelled() }}
+        run: bash scripts/report-peak-memory.sh
 
   guest-smoke-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
@@ -658,6 +677,11 @@ jobs:
           set -o pipefail
           mkdir -p tmp/logs
           scripts/job-memory.sh report 4096 2>&1 | tee tmp/logs/job-memory.txt
+      # WHAT THE JOB HELD, memory and disk, even when a step failed: the
+      # reading worth having is the one from the run that went wrong.
+      - name: Report what the job held
+        if: ${{ !cancelled() }}
+        run: bash scripts/report-peak-memory.sh
 
   images-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
@@ -766,6 +790,11 @@ jobs:
           set -o pipefail
           mkdir -p tmp/logs
           scripts/job-memory.sh report 4096 2>&1 | tee tmp/logs/job-memory.txt
+      # WHAT THE JOB HELD, memory and disk, even when a step failed: the
+      # reading worth having is the one from the run that went wrong.
+      - name: Report what the job held
+        if: ${{ !cancelled() }}
+        run: bash scripts/report-peak-memory.sh
 
   test-arm64-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
@@ -890,6 +919,11 @@ jobs:
           set -o pipefail
           mkdir -p tmp/logs
           scripts/job-memory.sh report 4096 2>&1 | tee tmp/logs/job-memory.txt
+      # WHAT THE JOB HELD, memory and disk, even when a step failed: the
+      # reading worth having is the one from the run that went wrong.
+      - name: Report what the job held
+        if: ${{ !cancelled() }}
+        run: bash scripts/report-peak-memory.sh
 
   oracle-macos-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
@@ -1008,6 +1042,11 @@ jobs:
           set -o pipefail
           mkdir -p tmp/logs
           scripts/job-memory.sh report 4096 2>&1 | tee tmp/logs/job-memory.txt
+      # WHAT THE JOB HELD, memory and disk, even when a step failed: the
+      # reading worth having is the one from the run that went wrong.
+      - name: Report what the job held
+        if: ${{ !cancelled() }}
+        run: bash scripts/report-peak-memory.sh
 
   checks-gate:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -1214,6 +1253,11 @@ jobs:
             [ "${o#*=}" = success ] || bad="$bad ${o%%=*}"
           done
           if [ -n "$bad" ]; then echo "::error::checks not green:$bad"; exit 1; fi
+      # WHAT THE JOB HELD, memory and disk, even when a step failed: the
+      # reading worth having is the one from the run that went wrong.
+      - name: Report what the job held
+        if: ${{ !cancelled() }}
+        run: bash scripts/report-peak-memory.sh
   cli-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
     needs: changes
@@ -1295,6 +1339,11 @@ jobs:
           set -o pipefail
           mkdir -p tmp/logs
           scripts/job-memory.sh report 4096 2>&1 | tee tmp/logs/job-memory.txt
+      # WHAT THE JOB HELD, memory and disk, even when a step failed: the
+      # reading worth having is the one from the run that went wrong.
+      - name: Report what the job held
+        if: ${{ !cancelled() }}
+        run: bash scripts/report-peak-memory.sh
 
   # THE TOOLS AS A WINDOWS USER GETS THEM: built natively for
   # x86_64-pc-windows-msvc on windows-latest and for aarch64-pc-windows-msvc
@@ -1396,6 +1445,12 @@ jobs:
         if: always()
         shell: bash
         run: scripts/job-memory.sh report 4096
+      # WHAT THE JOB HELD, memory and disk, even when a step failed: the
+      # reading worth having is the one from the run that went wrong.
+      - name: Report what the job held
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: bash scripts/report-peak-memory.sh
 
   cli-windows-arm64-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
@@ -1484,6 +1539,12 @@ jobs:
         if: always()
         shell: bash
         run: scripts/job-memory.sh report 4096
+      # WHAT THE JOB HELD, memory and disk, even when a step failed: the
+      # reading worth having is the one from the run that went wrong.
+      - name: Report what the job held
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: bash scripts/report-peak-memory.sh
 
   image-safety-gate:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -1511,7 +1572,16 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
+      # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
+      # step, and the report at the end stops it.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - run: bash scripts/test-image-safety.sh
+      # WHAT THE JOB HELD, memory and disk, even when a step failed: the
+      # reading worth having is the one from the run that went wrong.
+      - name: Report what the job held
+        if: ${{ !cancelled() }}
+        run: bash scripts/report-peak-memory.sh
 
   ci-ok-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (!(cancelled() && github.event_name == 'pull_request' && !startsWith(github.event.pull_request.title, 'red:')))
@@ -1554,6 +1624,10 @@ jobs:
         with:
           persist-credentials: false
           path: rust-fs-exfat
+      # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
+      # step, and the report at the end stops it.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       # A cancelled run that still reaches ci-ok (red:, push, merge queue,
       # dispatch; the condition above) fails the gate.
       - name: A cancelled workflow fails
@@ -1574,3 +1648,8 @@ jobs:
         run: |
           set -euo pipefail
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key) \(.value.result)"' | bash scripts/ci-ok.sh
+      # WHAT THE JOB HELD, memory and disk, even when a step failed: the
+      # reading worth having is the one from the run that went wrong.
+      - name: Report what the job held
+        if: ${{ !cancelled() }}
+        run: bash scripts/report-peak-memory.sh
