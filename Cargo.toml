@@ -31,7 +31,7 @@ path = "src/main.rs"
 required-features = ["cli"]
 
 [dependencies]
-rust-fs-core = { version = "=0.5.2", features = ["layers"] }
+rust-fs-core = { version = "=0.5.1", features = ["layers"] }
 serde = { version = "1.0.230", features = ["derive"] }
 sha2 = "0.10.9"
 
@@ -42,7 +42,7 @@ libc = "0.2"
 [dev-dependencies]
 # The tests keep their volumes on disk (fs_core::test_support::FileVolume),
 # never in memory.
-rust-fs-core = { version = "=0.5.2", features = ["layers", "test-support"] }
+rust-fs-core = { version = "=0.5.1", features = ["layers", "test-support"] }
 unicode-normalization = "0.1.24"
 serde_json = "1.0.157"
 
@@ -52,6 +52,12 @@ libc = "0.2.191"
 
 [workspace]
 exclude = ["fuzz"]
+
+# TEMPORARY, until the port to rust-fs-core 0.5.2's FileVolume API is in: the
+# tests were written against #548's branch, whose FileVolume took a tag and
+# read/wrote itself. Replaced by `=0.5.2` alone and removed before this merges.
+[patch.crates-io]
+rust-fs-core = { git = "https://github.com/antimatter-studios/rust-fs-core", branch = "feat/test-support-file-volume" }
 
 [[test]]
 name = "integration"
