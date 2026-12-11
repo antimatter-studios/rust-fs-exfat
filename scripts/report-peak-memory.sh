@@ -9,8 +9,10 @@
 # can actually offer.
 set -euo pipefail
 
-group=$(awk -F: '$1 == "0" && $2 == "" { print $3; exit }' /proc/self/cgroup)
-read -r root mount < <(awk '/ - cgroup2 / { print $4, $5; exit }' /proc/self/mountinfo) || true
+# macOS and Windows runners have no /proc: the figures are then unknown, and
+# a report that cannot read them must not fail the job it reports on.
+group=$(awk -F: '$1 == "0" && $2 == "" { print $3; exit }' /proc/self/cgroup 2>/dev/null) || group=
+read -r root mount < <(awk '/ - cgroup2 / { print $4, $5; exit }' /proc/self/mountinfo 2>/dev/null) || true
 
 peak=unknown
 relative=
@@ -49,7 +51,8 @@ fi
 # shows in and a job that read nothing does not.
 held=
 if [[ -n "${GITHUB_WORKSPACE:-}" && -d "$GITHUB_WORKSPACE" ]]; then
-    held="$(du -sb "$GITHUB_WORKSPACE" 2>/dev/null | cut -f1)"
+    # macOS's du has no -b: the size is then unknown, not a failure.
+    held="$(du -sb "$GITHUB_WORKSPACE" 2>/dev/null | cut -f1)" || held=
 fi
 
 printf '%s: cgroup peak memory %s; read %d bytes; wrote %d bytes; workspace %s bytes\n' \
