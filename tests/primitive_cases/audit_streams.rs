@@ -39,6 +39,8 @@ fn directory_record_extents_preserve_deleted_and_benign_framing() {
 
 #[test]
 fn fat_windows_cache_chunks_without_hiding_raw_damage_or_io_failures() {
+    // A FAT's bytes, one 64 KiB window and a word past it: a single
+    // structure the window reads through its callback, not a volume.
     let mut bytes = vec![0; 65536 + 16];
     bytes[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
     bytes[65536..65540].copy_from_slice(&0xffff_fff7u32.to_le_bytes());
@@ -75,6 +77,7 @@ fn fat_windows_cache_chunks_without_hiding_raw_damage_or_io_failures() {
 
 #[test]
 fn fat_windows_retry_a_failed_chunk_per_sector() {
+    // One 64 KiB window of a FAT: a single structure, not a volume.
     let mut bytes = vec![0; 65536];
     bytes[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
     bytes[65532..65536].copy_from_slice(&9u32.to_le_bytes());

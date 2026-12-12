@@ -6,8 +6,8 @@
 
 #![allow(deprecated)]
 
-use super::support::{file_set, metadata_volume, put32, seal_set, Bytes};
-use super::{named, scan, whole};
+use super::support::{edit8, file_set, fill, metadata_volume, put32, seal_set, FileVolume, Patch};
+use super::{named, scan, whole, OnDisk};
 use fs_exfat::primitives::ENTRY_SIZE;
 use fs_exfat::salvage::{ExfatSalvage, Extent, Integrity, SalvageAdapter};
 use fs_exfat::volume::Volume;
@@ -51,9 +51,14 @@ pub(super) fn vendor_set(secondaries: usize) -> Vec<u8> {
 /// The metadata volume with its root continued on contiguous clusters from
 /// cluster 5 and `set` at the start of the continuation. The rest of the
 /// root's first cluster holds unused entries, so the strict reader reads on.
-fn volume_with(set: &[u8]) -> Vec<u8> {
+fn volume_with(set: &[u8]) -> FileVolume {
     let mut data = metadata_volume();
-    data[position(ROOT) + 3 * ENTRY_SIZE..position(ROOT) + CLUSTER].fill(1);
+    fill(
+        &mut data,
+        position(ROOT) + 3 * ENTRY_SIZE,
+        CLUSTER - 3 * ENTRY_SIZE,
+        1,
+    );
     let clusters = set.len().div_ceil(CLUSTER) as u32;
     let last = CONTINUATION + clusters - 1;
     put32(&mut data, FAT + ROOT as usize * 4, CONTINUATION);
@@ -63,10 +68,11 @@ fn volume_with(set: &[u8]) -> Vec<u8> {
     put32(&mut data, FAT + last as usize * 4, 0xffff_ffff);
     for cluster in CONTINUATION..=last {
         let index = (cluster - 2) as usize;
-        data[position(BITMAP) + index / 8] |= 1 << (index % 8);
+        edit8(&mut data, position(BITMAP) + index / 8, |byte| {
+            byte | 1 << (index % 8)
+        });
     }
-    let start = position(CONTINUATION);
-    data[start..start + set.len()].copy_from_slice(set);
+    data.set(position(CONTINUATION), set);
     data
 }
 
@@ -74,12 +80,12 @@ fn found_by_both(secondaries: usize) {
     let set = vendor_set(secondaries);
     let image = volume_with(&set);
 
-    let volume = Volume::open(Bytes(image.clone())).unwrap();
+    let volume = Volume::open(image.read_only()).unwrap();
     let root = volume.root_directory().unwrap();
     assert_eq!(root.len(), 1);
     assert_eq!(root[0].name(), "vendor.bin");
 
-    let source = Bytes(image);
+    let source = OnDisk::new(image);
     let (_, found) = scan(&source);
     let file = named(&found, "vendor.bin");
     assert_eq!(file.integrity, Integrity::Verified);
@@ -113,17 +119,18 @@ fn a_count_past_the_directory_or_source_is_reported_or_skipped() {
 
     let mut data = metadata_volume();
     let end = position(ROOT) + CLUSTER;
-    data[position(ROOT) + 3 * ENTRY_SIZE..end - set.len()].fill(1);
-    data[end - set.len()..end].copy_from_slice(&set);
+    let start = position(ROOT) + 3 * ENTRY_SIZE;
+    fill(&mut data, start, end - set.len() - start, 1);
+    data.set(end - set.len(), &set);
     assert!(matches!(
-        Volume::open(Bytes(data)),
+        Volume::open(data.read_only()),
         Err(fs_exfat::Error::Invalid("truncated root entry set"))
     ));
 
     let mut data = metadata_volume();
-    let size = data.len();
-    data[size - set.len()..].copy_from_slice(&set);
-    let source = Bytes(data);
+    let size = data.len() as usize;
+    data.set(size - set.len(), &set);
+    let source = OnDisk::new(data);
     let adapter = ExfatSalvage::probe(&source);
     let mut found = Vec::new();
     adapter

@@ -6,8 +6,7 @@
 
 #![allow(deprecated)]
 
-use super::support::Bytes;
-use super::{fat_word, named, position, scan, Failing};
+use super::{blank, disk, fat_word, named, position, scan, Failing};
 use fs_core::BlockRead;
 use fs_exfat::fixtures::{
     bitmap_entry, entry_set, Builder, BITMAP_CLUSTER, CLUSTER, CLUSTER_COUNT, HEAP_OFFSET,
@@ -102,7 +101,7 @@ fn links(found: &[CrossLink]) -> Vec<(u32, Vec<(u32, u32)>)> {
 
 #[test]
 fn two_files_whose_chains_meet_are_listed_with_their_heads_and_records() {
-    let source = Bytes(joined().image);
+    let source = disk(joined().image);
     let (_, candidates) = scan(&source);
     let a = named(&candidates, "a.bin").location.offset;
     let b = named(&candidates, "b.bin").location.offset;
@@ -170,7 +169,7 @@ fn a_healthy_volume_lists_nothing() {
         ],
         &[(10, 11), (11, 12), (12, FAT_END)],
     );
-    let source = Bytes(builder.image);
+    let source = disk(builder.image);
     let (_, candidates) = scan(&source);
     assert_eq!(candidates.len(), 3);
     let (found, report) = listing(&source, &candidates);
@@ -188,7 +187,7 @@ fn contiguous_claims_that_overlap_are_listed_without_fat_links() {
         ],
         &[],
     );
-    let source = Bytes(builder.image);
+    let source = disk(builder.image);
     let (_, candidates) = scan(&source);
     let [c, d, e] =
         ["c.bin", "d.bin", "e.bin"].map(|name| named(&candidates, name).location.offset);
@@ -231,7 +230,7 @@ fn each_link_is_traced_back_to_a_head_or_to_where_chains_met_first() {
             (72, 71),
         ],
     );
-    let source = Bytes(builder.image);
+    let source = disk(builder.image);
     let (found, report) = listing(&source, &[]);
     assert_eq!(
         links(&found),
@@ -254,7 +253,7 @@ fn unreadable_fat_bytes_and_clusters_past_the_source_are_counted_not_guessed() {
     }
     let fat_sector = Extent::new(fat_word(128).offset, SECTOR as u64);
     let source = Failing {
-        inner: Bytes(builder.image.clone()),
+        inner: disk(builder.image.clone()),
         bad: vec![fat_sector],
     };
     let (found, report) = listing(&source, &[]);
@@ -272,14 +271,15 @@ fn unreadable_fat_bytes_and_clusters_past_the_source_are_counted_not_guessed() {
     builder
         .image
         .truncate(HEAP_OFFSET as usize * SECTOR + 98 * CLUSTER);
-    let source = Bytes(builder.image);
+    let source = disk(builder.image);
     let (_, candidates) = scan(&source);
     let (found, report) = listing(&source, &candidates);
     assert!(found.is_empty());
     assert_eq!(report.past_source, 3);
     assert_eq!(report.unclassified, 0);
 
-    let blank = Bytes(vec![0; 64 * SECTOR]);
+    // 32 KiB of zeros: no boot region, so no geometry.
+    let blank = blank(64 * SECTOR as u64);
     let error = ExfatSalvage::probe(&blank)
         .cross_links(&blank, &[], &mut Vec::new())
         .unwrap_err();
@@ -288,7 +288,7 @@ fn unreadable_fat_bytes_and_clusters_past_the_source_are_counted_not_guessed() {
 
 #[test]
 fn a_stopping_sink_ends_the_listing() {
-    let source = Bytes(joined().image);
+    let source = disk(joined().image);
     let (_, candidates) = scan(&source);
     let mut first = Vec::new();
     let report = ExfatSalvage::probe(&source)

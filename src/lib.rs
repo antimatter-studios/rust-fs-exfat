@@ -37,6 +37,10 @@
 //! # }
 //! ```
 
+#[cfg(test)]
+#[path = "../tests/support/mod.rs"]
+mod support;
+
 pub mod boot;
 #[allow(unsafe_code)]
 pub mod capi;
@@ -64,5 +68,8 @@ pub mod volume;
 pub mod write;
 #[cfg(any(unix, windows))]
 mod write_claim;
+
+#[cfg(test)]
+extern crate self as fs_exfat;
 
 pub use error::{Error, Result};

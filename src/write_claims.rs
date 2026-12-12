@@ -244,10 +244,9 @@ mod test_support;
 #[cfg(test)]
 #[test]
 fn damaged_claims_take_one_bit_per_heap_cluster_each() {
-    use test_support::{format, Layout, Memory};
+    use test_support::{format, Disk, Layout};
 
-    let (bytes, geometry) = format(&Layout::default());
-    let device = Memory::new(bytes);
+    let (device, geometry) = format(&Layout::default());
     let mut volume = WriteVolume::mount(device.clone()).unwrap();
     let count = geometry.cluster_count / 2;
     volume.create("/a").unwrap();
@@ -265,20 +264,25 @@ fn damaged_claims_take_one_bit_per_heap_cluster_each() {
         .first_cluster();
     volume.unmount().unwrap();
 
-    let mut bytes = device.snapshot();
+    let bytes = device.snapshot();
     // Three system entries precede the two 96-byte file sets.
     let a = geometry.cluster_offset(geometry.root) + 3 * ENTRY_SIZE;
     let b = a + 96;
-    bytes[b + 33] = bytes[a + 33];
-    bytes.copy_within(a + 40..a + 64, b + 40);
-    let checksum = primitives::entry_set_checksum(&bytes[b..b + 96]);
-    bytes[b + 2..b + 4].copy_from_slice(&checksum.to_le_bytes());
+    let attributes = bytes.read((a + 33) as u64, 1);
+    bytes.write((b + 33) as u64, &attributes);
+    let name = bytes.read((a + 40) as u64, 24);
+    bytes.write((b + 40) as u64, &name);
+    let set = bytes.read(b as u64, 96);
+    let checksum = primitives::entry_set_checksum(&set);
+    bytes.write((b + 2) as u64, &checksum.to_le_bytes());
     let bitmap = geometry.cluster_offset(geometry.bitmaps[0]);
     for cluster in first..first + count {
         let index = (cluster - 2) as usize;
-        bytes[bitmap + index / 8] &= !(1 << (index % 8));
+        let at = bitmap + index / 8;
+        let byte = bytes.read(at as u64, 1)[0] & !(1 << (index % 8));
+        bytes.write(at as u64, &[byte]);
     }
-    let volume = WriteVolume::mount(Memory::new(bytes)).unwrap();
+    let volume = WriteVolume::mount(Disk::new(bytes)).unwrap();
     let claims = volume.find_claims().unwrap();
     let limit = (geometry.cluster_count as usize).div_ceil(8);
     assert!(

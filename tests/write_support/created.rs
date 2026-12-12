@@ -175,14 +175,15 @@ use crate::write_support as synthetic;
 
 pub fn the_guest_tree_producer_grows_directories_and_fragments_both_geometries() {
     for (sector_shift, cluster_shift) in [(9, 3), (12, 5)] {
-        let (bytes, _) = synthetic::format(&synthetic::Layout {
+        // Formatted straight into a sparse file, which the producer then
+        // opens by path; the volume's file is removed when it is dropped.
+        let (formatted, _) = synthetic::format(&synthetic::Layout {
             sector_shift,
             cluster_shift,
             bytes: 64 * 1024 * 1024,
             fats: 1,
         });
-        let target = scratch_image("producer.img");
-        std::fs::write(&target, bytes).unwrap();
+        let target = formatted.path().to_path_buf();
         files_and_directories(&target);
         let volume = interface::open_path(&target, 0).unwrap();
         let found = volume.lookup("/Written/Deep/Er/large.bin").unwrap();
