@@ -8,8 +8,10 @@
 //! a region in memory, or a volume on disk. The `put` and `seal` helpers take
 //! either, so a test edits a volume the same way it edits a structure.
 
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use fs_core::test_support::ImageDevice;
 use fs_core::{BlockDevice, BlockRead};
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use std::path::{Path, PathBuf};
 
 /// A volume on disk a test reads and patches a structure at a time.
@@ -20,17 +22,20 @@ use std::path::{Path, PathBuf};
 /// that business: it keeps the image alive and opens one device per access, so
 /// every `put`, `seal` and `fill` helper works the same way as it does over a
 /// buffer.
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub struct FileVolume(fs_core::test_support::FileVolume);
 
 /// The directory the volumes live under. The released API insists the root is
 /// a disk-backed filesystem, so it is the platform's temporary directory
 /// rather than a directory inside a tmpfs.
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub fn scratch_root() -> PathBuf {
     let root = std::env::temp_dir().join("rust-fs-exfat-test-images");
     std::fs::create_dir_all(&root).expect("create the test image directory");
     root
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 impl FileVolume {
     /// A new image of `len` bytes, reading as zeros. `tag` names the volume
     /// in a failure message.
@@ -170,6 +175,7 @@ impl<const N: usize> Patch for [u8; N] {
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 impl Patch for FileVolume {
     fn get(&self, offset: usize, length: usize) -> Vec<u8> {
         self.read(offset as u64, length)
@@ -242,6 +248,7 @@ pub fn seal_boot<T: Patch + ?Sized>(data: &mut T, sector: usize) {
 }
 
 /// A new volume on disk of `length` bytes reading as zeros.
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub fn blank(tag: &str, length: u64) -> FileVolume {
     FileVolume::new(tag, length)
 }
@@ -249,6 +256,7 @@ pub fn blank(tag: &str, length: u64) -> FileVolume {
 /// A volume on disk holding `bytes`: a small synthetic structure a test
 /// built in memory and hands to a reader. Only the chunks that are not zero
 /// are written, so the file stays sparse.
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub fn on_disk(tag: &str, bytes: &[u8]) -> FileVolume {
     let volume = FileVolume::new(tag, bytes.len() as u64);
     for (index, chunk) in bytes.chunks(4096).enumerate() {
@@ -262,6 +270,7 @@ pub fn on_disk(tag: &str, bytes: &[u8]) -> FileVolume {
 /// The 2 MiB volume with `1 << shift`-byte sectors that the boot tests
 /// damage: both boot regions and nothing else. Only the two boot regions are
 /// built in memory, then written to the volume's file.
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub fn volume(shift: u8) -> FileVolume {
     let mut volume = FileVolume::new("volume", VOLUME_BYTES);
     build_volume(&mut volume, shift);
@@ -302,6 +311,7 @@ pub fn upcase_bytes() -> Vec<u8> {
     words.into_iter().flat_map(u16::to_le_bytes).collect()
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub fn metadata_volume() -> FileVolume {
     let mut volume = FileVolume::new("metadata", VOLUME_BYTES);
     build_metadata(&mut volume);

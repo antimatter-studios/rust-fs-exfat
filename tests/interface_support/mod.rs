@@ -2,12 +2,16 @@
 
 pub use crate::support as base;
 
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub use base::FileVolume;
 use base::Patch;
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use std::path::PathBuf;
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The sample volume the interface tests read, on disk.
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub fn image() -> FileVolume {
     let mut volume = FileVolume::new("interface", base::VOLUME_BYTES);
     build_image(&mut volume);
@@ -50,12 +54,14 @@ pub fn expected() -> Vec<u8> {
 
 /// A directory of the test's own under the repository's `tmp/`, holding the
 /// sample volume, built there, as `image`.
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub struct Temp {
     pub directory: PathBuf,
     pub image: PathBuf,
     volume: FileVolume,
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 impl Temp {
     pub fn new() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -78,6 +84,7 @@ impl Temp {
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 impl Drop for Temp {
     fn drop(&mut self) {
         std::fs::remove_dir_all(&self.directory).unwrap();
