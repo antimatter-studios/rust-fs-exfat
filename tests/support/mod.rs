@@ -53,6 +53,11 @@ impl FileVolume {
         std::fs::metadata(self.path()).expect("read the image's length").len()
     }
 
+    /// A volume always has its layout's length, so this is never true.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     /// A read-only device over the image.
     pub fn read_only(&self) -> ImageDevice {
         self.0.open_read().expect("open the image for reading")

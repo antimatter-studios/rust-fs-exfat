@@ -4,7 +4,7 @@
 //! file's chain or the size of the directory it changes. Device reads are
 //! counted rather than timed, so the measure is exact on any host.
 
-mod write_support;
+use crate::write_support;
 
 use fs_exfat::volume::Volume;
 use fs_exfat::write::WriteVolume;

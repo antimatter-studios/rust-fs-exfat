@@ -264,7 +264,7 @@ fn damaged_claims_take_one_bit_per_heap_cluster_each() {
         .first_cluster();
     volume.unmount().unwrap();
 
-    let mut bytes = device.snapshot();
+    let bytes = device.snapshot();
     // Three system entries precede the two 96-byte file sets.
     let a = geometry.cluster_offset(geometry.root) + 3 * ENTRY_SIZE;
     let b = a + 96;

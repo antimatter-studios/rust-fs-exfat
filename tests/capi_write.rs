@@ -1,17 +1,15 @@
 //! The writable mounts of the C ABI: by path and through callbacks.
 
-mod write_support;
+use crate::image_support;
+use crate::write_support;
 
-#[path = "support/image.rs"]
-mod image_support;
-
-use fs_core::{BlockDevice, BlockRead, FileDevice};
+use fs_core::test_support::ImageDevice;
+use fs_core::{BlockDevice, BlockRead};
 use fs_exfat::capi::*;
 use std::ffi::{c_int, c_void, CStr, CString};
 use std::path::PathBuf;
 use std::ptr;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::Arc;
 use write_support::{format, FileVolume, Layout};
 
 /// A copy of a formatted volume, on disk, that the C ABI opens by path.
@@ -117,7 +115,7 @@ fn a_dirty_volume_and_an_unaligned_offset_are_refused() {
 /// of its own.
 struct Source {
     volume: FileVolume,
-    device: Arc<FileDevice>,
+    device: ImageDevice,
     writes: AtomicUsize,
     flushes: AtomicUsize,
 }

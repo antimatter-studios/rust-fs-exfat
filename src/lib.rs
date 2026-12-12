@@ -69,4 +69,7 @@ pub mod write;
 #[cfg(any(unix, windows))]
 mod write_claim;
 
+#[cfg(test)]
+extern crate self as fs_exfat;
+
 pub use error::{Error, Result};

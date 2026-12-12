@@ -1,4 +1,5 @@
-use fs_core::{BlockRead, FileDevice};
+use fs_core::test_support::ImageDevice;
+use fs_core::BlockRead;
 use fs_exfat::device::Reader;
 use std::sync::{Arc, Mutex};
 
@@ -74,7 +75,7 @@ fn empty_read_at_end_does_not_reach_device() {
 /// A volume on disk read as a raw device with `sector`-byte logical blocks.
 struct RawDevice {
     volume: support::FileVolume,
-    device: Arc<FileDevice>,
+    device: ImageDevice,
     sector: usize,
     calls: Calls,
 }
@@ -113,7 +114,7 @@ fn placed(image: &support::FileVolume, offset: usize, sector: usize) -> support:
     volume.write(0, &vec![0xa5; offset]);
     let end = offset + image.len() as usize;
     volume.write(end as u64, &vec![0xa5; length - end]);
-    let chunk = support::CHUNK as u64;
+    let chunk = crate::support::CHUNK as u64;
     let mut at = 0;
     while at < image.len() {
         let count = chunk.min(image.len() - at);

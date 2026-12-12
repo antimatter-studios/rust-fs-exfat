@@ -18,7 +18,6 @@ use fs_exfat::salvage::{
 };
 use std::io;
 use std::ops::{ControlFlow, Deref};
-use std::sync::Arc;
 
 use crate::{memory_support, support};
 
@@ -44,13 +43,13 @@ mod fragmented;
 #[path = "salvage_cases/plans.rs"]
 mod plans;
 
-use fs_core::FileDevice;
+use fs_core::test_support::ImageDevice;
 use support::FileVolume;
 
 /// A fixture on disk, read through its file. The image a test built is
 /// written out and dropped, so the test holds the file, never the image.
 struct OnDisk {
-    device: Arc<FileDevice>,
+    device: ImageDevice,
     volume: FileVolume,
 }
 

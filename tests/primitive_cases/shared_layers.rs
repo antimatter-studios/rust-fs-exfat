@@ -56,7 +56,7 @@ fn volume(sector: u32) -> Disk {
 /// The volume's file, read-only. The test keeps the volume alive while the
 /// source is open.
 fn source(image: &FileVolume) -> Arc<dyn BlockRead> {
-    image.read_only()
+    Arc::new(image.read_only())
 }
 
 fn expected() -> Vec<Expected> {

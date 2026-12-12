@@ -21,10 +21,7 @@ use wasm_bindgen_test::wasm_bindgen_test as test;
 
 /// The sample volume on disk, and a device reading it.
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-fn sample() -> (
-    interface_support::FileVolume,
-    std::sync::Arc<fs_core::FileDevice>,
-) {
+fn sample() -> (interface_support::FileVolume, fs_core::test_support::ImageDevice) {
     let volume = interface_support::image();
     let device = volume.read_only();
     (volume, device)
