@@ -74,6 +74,13 @@ PY
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/every-job-reports.XXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
 
+# One line for every refusal, not one per refusal: the tier prints each
+# test's `== name` line and its verdict, so four extra lines here are what
+# took this tier from 68 to 73 lines against a 64-line budget. The names
+# are still all named, and a mutation the checks accept fails loudly with
+# the rule it broke.
+refused=()
+
 # mutate NAME PYTHON: a copy of the workflows with one change, which the
 # checks must refuse. PYTHON edits `t`, the text of ci.yml.
 mutate() {
@@ -92,7 +99,7 @@ PY
         echo "not ok: the checks accepted ci.yml with $name" >&2
         exit 1
     fi
-    echo "ok: refused ci.yml with $name: $(head -n1 "$dir.err")"
+    refused+=("$name")
 }
 
 mutate "a job's report step removed" \
@@ -106,5 +113,6 @@ mutate "the host-memory wait removed" \
 mutate "the host-memory wait set to 0" \
     "import re; t=re.sub(r'(?m)^(  FLTH_HOST_MEMORY_WAIT_SECONDS:).*$', r'\1 \"0\"', t)"
 
+echo "ok: refused ${#refused[@]} mutated workflows: ${refused[*]}"
 check .github/workflows
 echo "every-job-reports-its-resources: all checks passed"
