@@ -6,17 +6,20 @@ use fs_exfat::primitives::{
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+use super::support::{on_disk, FileVolume};
+
 fn captures() -> Value {
     serde_json::from_str(include_str!("../structures-captured.json")).unwrap()
 }
 
-fn image() -> Vec<u8> {
+/// The fixture, built in memory and written to its file.
+fn image() -> FileVolume {
     let mut builder = Builder::new();
     builder.fat(ROOT_CLUSTER, FAT_END);
     builder.allocate(BITMAP_CLUSTER);
     builder.allocate(ROOT_CLUSTER);
     builder.directory(ROOT_CLUSTER, &[special(0x81, BITMAP_CLUSTER, 25)]);
-    builder.image
+    on_disk("structures", &builder.image)
 }
 
 fn digest(bytes: &[u8]) -> Value {
@@ -39,15 +42,14 @@ fn summarize(copy: &StructureCopy) -> Value {
     }
 }
 
-fn load(image: &[u8], fail: Option<usize>) -> Value {
+fn load(image: &FileVolume, fail: Option<usize>) -> Value {
     let mut reads = Vec::new();
     let loaded = read_structures(|offset, output| {
         reads.push((offset, output.len()));
         if fail == Some(reads.len()) {
             return Err(std::io::Error::other("capture read failure"));
         }
-        let start = offset as usize;
-        output.copy_from_slice(&image[start..start + output.len()]);
+        output.copy_from_slice(&image.read(offset, output.len()));
         Ok(())
     });
     let result = match loaded {
@@ -93,8 +95,8 @@ fn damaged_and_incomplete_structures_keep_captured_permissive_results() {
         ("rounded_bitmap", 92, 201u32.to_le_bytes().to_vec()),
         ("invalid_root", 96, 0u32.to_le_bytes().to_vec()),
     ] {
-        let mut image = image();
-        image[offset..offset + bytes.len()].copy_from_slice(&bytes);
+        let image = image();
+        image.write(offset as u64, &bytes);
         assert_eq!(load(&image, None), captures()["structures"][name], "{name}");
     }
 }
@@ -112,8 +114,7 @@ fn each_read_failure_keeps_its_captured_context_and_stops_reading() {
 fn copy() -> StructureCopy {
     let image = image();
     read_structures(|offset, output| {
-        let start = offset as usize;
-        output.copy_from_slice(&image[start..start + output.len()]);
+        output.copy_from_slice(&image.read(offset, output.len()));
         Ok(())
     })
     .unwrap()
@@ -235,8 +236,8 @@ fn unrepresentable_geometry_and_truncated_checksum_words_return_diagnostics() {
         let mut copy = copy();
         copy.main[offset..offset + bytes.len()].copy_from_slice(&bytes);
         assert!(inspect_structures(&copy).is_err());
-        let mut image = image();
-        image[offset..offset + bytes.len()].copy_from_slice(&bytes);
+        let image = image();
+        image.write(offset as u64, &bytes);
         assert_eq!(
             load(&image, None)["result"]["error"],
             "structure size or offset is not representable"
@@ -260,17 +261,17 @@ fn overflowing_root_extents_and_reserved_bitmap_locations_return_diagnostics() {
         inspect_structures(&copy).unwrap_err().to_string(),
         "structure size or offset is not representable"
     );
-    let mut bytes = image();
-    bytes[109] = 54;
+    let bytes = image();
+    bytes.write(109, &[54]);
     let root_fat = FAT_OFFSET as usize * SECTOR + ROOT_CLUSTER as usize * 4;
-    bytes[root_fat..root_fat + 4].copy_from_slice(&5u32.to_le_bytes());
+    bytes.write(root_fat as u64, &5u32.to_le_bytes());
     assert_eq!(
         load(&bytes, None)["result"]["error"],
         "structure size or offset is not representable"
     );
-    let mut bytes = image();
+    let bytes = image();
     let bitmap_cluster = Builder::cluster_position(ROOT_CLUSTER) + 20;
-    bytes[bitmap_cluster..bitmap_cluster + 4].copy_from_slice(&1u32.to_le_bytes());
+    bytes.write(bitmap_cluster as u64, &1u32.to_le_bytes());
     assert_eq!(
         load(&bytes, None)["result"]["error"],
         "structure size or offset is not representable"

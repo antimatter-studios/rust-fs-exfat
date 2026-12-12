@@ -3,8 +3,8 @@
 
 #![allow(deprecated)]
 
-use super::support::Bytes;
-use super::{named, position, scan, volume, Failing};
+use super::support::FileVolume;
+use super::{disk, named, position, scan, volume, Failing, OnDisk};
 use fs_core::BlockRead;
 use fs_exfat::fixtures::{
     self, boot_field, BootField, CLUSTER, CLUSTER_COUNT, HEAP_OFFSET, SECTOR,
@@ -16,9 +16,8 @@ use fs_exfat::salvage::{
 
 const C: u64 = CLUSTER as u64;
 
-fn image_range(image: &[u8], cluster: u32, length: u64) -> &[u8] {
-    let start = position(cluster) as usize;
-    &image[start..start + length as usize]
+fn image_range(image: &FileVolume, cluster: u32, length: u64) -> Vec<u8> {
+    image.read(position(cluster), length as usize)
 }
 
 fn clusters(first: u64, count: u64) -> PlanStep {
@@ -28,7 +27,7 @@ fn clusters(first: u64, count: u64) -> PlanStep {
 #[test]
 fn cluster_steps_rejoin_a_broken_chain_through_the_volume_geometry() {
     // short.bin's chain ends after cluster 70; its second half sits at 75.
-    let image = fixtures::build_volume();
+    let image = disk(fixtures::build_volume());
     let mut main_damaged = volume();
     let main = boot_field(
         main_damaged.image[..SECTOR].to_vec(),
@@ -36,10 +35,10 @@ fn cluster_steps_rejoin_a_broken_chain_through_the_volume_geometry() {
         b"NTFS    ",
     );
     main_damaged.image[..SECTOR].copy_from_slice(&main);
-    let mut expected = image_range(&image, 70, C).to_vec();
-    expected.extend_from_slice(image_range(&image, 75, C));
+    let mut expected = image_range(&image, 70, C);
+    expected.extend_from_slice(&image_range(&image, 75, C));
 
-    for source in [Bytes(image.clone()), Bytes(main_damaged.image)] {
+    for source in [disk(fixtures::build_volume()), disk(main_damaged.image)] {
         let adapter = ExfatSalvage::probe(&source);
         let layout = adapter.cluster_layout().unwrap();
         assert_eq!(
@@ -77,7 +76,7 @@ fn cluster_steps_rejoin_a_broken_chain_through_the_volume_geometry() {
     }
 
     // The last cluster of the heap is in range; the clusters around it are not.
-    let source = Bytes(image);
+    let source = image;
     let adapter = ExfatSalvage::probe(&source);
     let last = u64::from(CLUSTER_COUNT) + 1;
     let plan = Plan::new(vec![clusters(last, 1)]);
@@ -131,11 +130,11 @@ fn cluster_steps_rejoin_a_broken_chain_through_the_volume_geometry() {
 #[test]
 fn a_final_length_cuts_the_last_cluster_and_bytes_past_the_valid_length_are_never_read() {
     // track.mp3 claims 3 clusters less 100 bytes, on the chain 30, 31, 33.
-    let image = fixtures::build_volume();
+    let image = disk(fixtures::build_volume());
     let length = 3 * C - 100;
     let valid = C + 10;
     let source = Failing {
-        inner: Bytes(image.clone()),
+        inner: disk(fixtures::build_volume()),
         bad: vec![
             Extent::new(position(31) + 512, C - 512),
             Extent::new(position(33), C),
@@ -149,7 +148,7 @@ fn a_final_length_cuts_the_last_cluster_and_bytes_past_the_valid_length_are_neve
     let mut output = Vec::new();
     let report = adapter.materialize(&source, &plan, &mut output).unwrap();
 
-    let mut expected = image_range(&image, 30, valid).to_vec();
+    let mut expected = image_range(&image, 30, valid);
     expected.resize(length as usize, 0);
     assert_eq!(output, expected);
     assert_eq!(report.length, length);
@@ -171,12 +170,12 @@ fn a_final_length_cuts_the_last_cluster_and_bytes_past_the_valid_length_are_neve
     );
 
     // Without a valid length, the cut last cluster is read up to the length.
-    let source = Bytes(image.clone());
+    let source = &image;
     plan.valid_length = None;
     let mut output = Vec::new();
-    adapter.materialize(&source, &plan, &mut output).unwrap();
-    let mut expected = image_range(&image, 30, 2 * C).to_vec();
-    expected.extend_from_slice(image_range(&image, 33, C - 100));
+    adapter.materialize(source, &plan, &mut output).unwrap();
+    let mut expected = image_range(&image, 30, 2 * C);
+    expected.extend_from_slice(&image_range(&image, 33, C - 100));
     assert_eq!(output, expected);
     plan.length = Some(3 * C);
     plan.valid_length = Some(3 * C);
@@ -191,7 +190,7 @@ fn a_final_length_cuts_the_last_cluster_and_bytes_past_the_valid_length_are_neve
 
 #[test]
 fn declared_lengths_that_disagree_with_the_steps_are_refused_before_anything_is_written() {
-    let source = Bytes(fixtures::build_volume());
+    let source = disk(fixtures::build_volume());
     let adapter = ExfatSalvage::probe(&source);
     let steps = || vec![clusters(30, 2), PlanStep::Zeros(0), clusters(33, 1)];
     for (length, valid_length, fault) in [
@@ -272,7 +271,7 @@ fn declared_lengths_that_disagree_with_the_steps_are_refused_before_anything_is_
 
 #[test]
 fn plan_lengths_clusters_and_metadata_are_plain_serializable_data() {
-    let source = Bytes(fixtures::build_volume());
+    let source = disk(fixtures::build_volume());
     let (_, found) = scan(&source);
     let short = named(&found, "short.bin");
     let mut plan = Plan::new(vec![
@@ -332,7 +331,7 @@ fn clipped(ranges: &[MaterializedRange], offset: u64, length: u64) -> Vec<Materi
 fn a_plan_reader_reads_any_offset_as_materialize_writes_it() {
     let image = fixtures::build_volume();
     let source = Failing {
-        inner: Bytes(image),
+        inner: disk(image),
         bad: vec![Extent::new(position(31) + 1000, 1)],
     };
     let adapter = ExfatSalvage::probe(&source);
@@ -402,7 +401,7 @@ fn a_plan_reader_reads_any_offset_as_materialize_writes_it() {
 
 /// A source that records every read it is asked for.
 struct Recording {
-    inner: Bytes,
+    inner: OnDisk,
     reads: std::sync::Mutex<Vec<Extent>>,
 }
 
@@ -423,7 +422,7 @@ impl BlockRead for Recording {
 #[test]
 fn a_plan_reader_reads_only_the_source_bytes_a_request_covers() {
     let source = Recording {
-        inner: Bytes(fixtures::build_volume()),
+        inner: disk(fixtures::build_volume()),
         reads: Default::default(),
     };
     let adapter = ExfatSalvage::probe(&source);
@@ -562,7 +561,7 @@ fn any_change_to_a_step_length_or_metadata_changes_the_digest() {
 fn one_plan_materialized_twice_gives_identical_bytes_and_reports() {
     let image = fixtures::build_volume();
     let source = Failing {
-        inner: Bytes(image),
+        inner: disk(image),
         bad: vec![Extent::new(position(31) + 700, 3)],
     };
     let mut plan = Plan::new(vec![
@@ -594,7 +593,7 @@ fn one_plan_materialized_twice_gives_identical_bytes_and_reports() {
 
 #[test]
 fn checking_a_plan_reports_overlapping_source_reads_as_findings() {
-    let source = Bytes(fixtures::build_volume());
+    let source = disk(fixtures::build_volume());
     let size = source.size_bytes();
     let adapter = ExfatSalvage::probe(&source);
     let steps = vec![
@@ -676,7 +675,7 @@ fn checking_a_plan_reports_overlapping_source_reads_as_findings() {
 
 #[test]
 fn checking_a_plan_without_reading_refuses_what_materializing_would() {
-    let source = Bytes(fixtures::build_volume());
+    let source = disk(fixtures::build_volume());
     let size = source.size_bytes();
     // The check takes only a size: there is no source to read.
     let adapter = ExfatSalvage::probe(&source);

@@ -5,11 +5,10 @@ use fs_exfat::path::Node;
 use fs_exfat::volume::Volume;
 use fs_exfat::write::WriteVolume;
 use fs_exfat::Error;
-use write_support::{format, Layout, Memory};
+use write_support::{format, Disk, Layout};
 
-fn mounted() -> (WriteVolume<Memory>, Memory) {
-    let (image, _) = format(&Layout::default());
-    let device = Memory::new(image);
+fn mounted() -> (WriteVolume<Disk>, Disk) {
+    let (device, _) = format(&Layout::default());
     (WriteVolume::mount(device.clone()).unwrap(), device)
 }
 
@@ -70,7 +69,7 @@ fn truncation_shrinks_and_frees_then_grows_with_zeros() {
     volume.mkdir("/d").unwrap();
     assert!(matches!(volume.truncate("/d", 1), Err(Error::IsDirectory)));
     volume.unmount().unwrap();
-    let reread = Volume::open(Memory::new(device.snapshot())).unwrap();
+    let reread = Volume::open(Disk::new(device.snapshot())).unwrap();
     assert!(read(&reread, "/t.bin").is_empty());
 }
 
@@ -117,8 +116,7 @@ fn unlink_and_rmdir_clear_in_use_and_free_every_cluster() {
     assert_eq!(volume.free_clusters(), free);
     volume.create("/dir").unwrap();
     volume.unmount().unwrap();
-    let image = device.snapshot();
-    let reread = Volume::open(Memory::new(image.clone())).unwrap();
+    let reread = Volume::open(Disk::new(device.snapshot())).unwrap();
     let names: Vec<_> = reread
         .root_directory()
         .unwrap()
@@ -135,7 +133,7 @@ fn removed_names_free_their_slots_for_new_sets() {
     for index in 0..60 {
         volume.create(&format!("/name {index:02}")).unwrap();
     }
-    let root_clusters = |volume: &WriteVolume<Memory>| {
+    let root_clusters = |volume: &WriteVolume<Disk>| {
         volume
             .reader()
             .cluster_chain(volume.reader().boot().root_cluster)

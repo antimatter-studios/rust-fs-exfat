@@ -4,17 +4,42 @@ use crate::image_support;
 
 use image_support::Snapshot;
 
+use fs_core::test_support::ImageDevice;
+use fs_core::{BlockDevice, BlockRead};
 use fs_exfat::capi::*;
+use interface_support::base::Patch;
+use interface_support::FileVolume;
 use std::ffi::{c_int, c_void, CStr, CString};
 use std::mem::MaybeUninit;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
+/// A volume on disk behind the C API's read callback.
 struct Source {
-    bytes: Vec<u8>,
+    volume: FileVolume,
+    device: Arc<ImageDevice>,
     calls: Mutex<Vec<(u64, usize)>>,
     fail: AtomicBool,
+}
+
+impl Source {
+    fn new(volume: FileVolume) -> Self {
+        let device = Arc::new(volume.read_only());
+        Source {
+            volume,
+            device,
+            calls: Mutex::new(Vec::new()),
+            fail: AtomicBool::new(false),
+        }
+    }
+}
+
+/// Whether `length` bytes at `offset` lie inside a volume of `size` bytes.
+fn inside(offset: u64, length: usize, size: u64) -> bool {
+    offset
+        .checked_add(length as u64)
+        .is_some_and(|end| end <= size)
 }
 
 unsafe extern "C" fn read(
@@ -31,25 +56,27 @@ unsafe extern "C" fn read(
         return 11;
     }
     source.calls.lock().unwrap().push((offset, length));
-    let Some(bytes) = source.bytes.get(offset as usize..offset as usize + length) else {
+    if !inside(offset, length, source.volume.len()) {
         return 12;
-    };
-    unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), output, length) };
+    }
+    if length == 0 {
+        return 0;
+    }
+    let output = unsafe { std::slice::from_raw_parts_mut(output, length) };
+    if source.device.read_at(offset, output).is_err() {
+        return 14;
+    }
     0
 }
 
 fn source() -> Source {
-    Source {
-        bytes: interface_support::image(),
-        calls: Mutex::new(Vec::new()),
-        fail: AtomicBool::new(false),
-    }
+    Source::new(interface_support::image())
 }
 
 unsafe fn mount(source: &Source) -> *mut FsExfat {
     let config = FsExfatCallbacks {
         context: ptr::from_ref(source).cast_mut().cast(),
-        size_bytes: source.bytes.len() as u64,
+        size_bytes: source.volume.len(),
         read: Some(read),
     };
     let handle = unsafe { fs_exfat_mount_with_callbacks(&config, 0) };
@@ -270,8 +297,10 @@ fn public_c_header_compiles_with_the_documented_layout() {
 fn unknown_utc_offsets_remain_explicit_in_the_c_abi() {
     let mut source = source();
     let root = 32 * 512 + 96;
-    source.bytes[root + 22] = 0;
-    interface_support::base::seal_set(&mut source.bytes[root..root + 96]);
+    let mut set = source.volume.get(root, 96);
+    set[22] = 0;
+    interface_support::base::seal_set(&mut set);
+    source.volume.set(root, &set);
     unsafe {
         let handle = mount(&source);
         let path = CString::new("Example.txt").unwrap();
@@ -287,8 +316,11 @@ fn unknown_utc_offsets_remain_explicit_in_the_c_abi() {
     }
 }
 
+/// A writable volume on disk behind the C API's read, write and flush
+/// callbacks.
 struct Disk {
-    bytes: Mutex<Vec<u8>>,
+    volume: FileVolume,
+    device: Arc<ImageDevice>,
     fail_writes: AtomicBool,
     flushes: Mutex<u32>,
 }
@@ -300,11 +332,16 @@ unsafe extern "C" fn disk_read(
     length: usize,
 ) -> c_int {
     let disk = unsafe { &*(context.cast::<Disk>()) };
-    let bytes = disk.bytes.lock().unwrap();
-    let Some(source) = bytes.get(offset as usize..offset as usize + length) else {
+    if !inside(offset, length, disk.volume.len()) {
         return 12;
-    };
-    unsafe { ptr::copy_nonoverlapping(source.as_ptr(), output, length) };
+    }
+    if length == 0 {
+        return 0;
+    }
+    let output = unsafe { std::slice::from_raw_parts_mut(output, length) };
+    if disk.device.read_at(offset, output).is_err() {
+        return 14;
+    }
     0
 }
 
@@ -318,11 +355,16 @@ unsafe extern "C" fn disk_write(
     if disk.fail_writes.load(Ordering::Relaxed) {
         return 13;
     }
-    let mut bytes = disk.bytes.lock().unwrap();
-    let Some(target) = bytes.get_mut(offset as usize..offset as usize + length) else {
+    if !inside(offset, length, disk.volume.len()) {
         return 12;
-    };
-    unsafe { ptr::copy_nonoverlapping(input, target.as_mut_ptr(), length) };
+    }
+    if length == 0 {
+        return 0;
+    }
+    let input = unsafe { std::slice::from_raw_parts(input, length) };
+    if disk.device.write_at(offset, input).is_err() {
+        return 14;
+    }
     0
 }
 
@@ -352,8 +394,10 @@ fn format_options(label: &CStr) -> FsExfatFormatOptions {
 #[test]
 fn the_formatter_writes_through_callbacks_and_reports_failures() {
     assert_eq!(std::mem::size_of::<FsExfatFormatOptions>(), 64);
+    let volume = FileVolume::new("capi-format", 8 << 20);
     let disk = Disk {
-        bytes: Mutex::new(vec![0; 8 << 20]),
+        device: Arc::new(volume.device()),
+        volume,
         fail_writes: AtomicBool::new(false),
         flushes: Mutex::new(0),
     };
@@ -369,11 +413,7 @@ fn the_formatter_writes_through_callbacks_and_reports_failures() {
     unsafe {
         assert_eq!(fs_exfat_mkfs_with_callbacks(&device, &options), 0);
         assert_eq!(*disk.flushes.lock().unwrap(), 2);
-        let source = Source {
-            bytes: disk.bytes.lock().unwrap().clone(),
-            calls: Mutex::new(Vec::new()),
-            fail: AtomicBool::new(false),
-        };
+        let source = Source::new(disk.volume.snapshot());
         let handle = mount(&source);
         let mut info = MaybeUninit::<FsExfatVolumeInfo>::uninit();
         assert_eq!(fs_exfat_get_volume_info(handle, info.as_mut_ptr()), 0);

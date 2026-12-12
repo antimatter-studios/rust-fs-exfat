@@ -6,8 +6,8 @@
 
 #![allow(deprecated)]
 
-use super::support::{put16, put32, seal_boot, Bytes};
-use super::{position, Failing};
+use super::support::{edit8, on_disk, put16, put32, seal_boot, FileVolume};
+use super::{disk, position, Failing, OnDisk};
 use fs_core::BlockRead;
 use fs_exfat::fixtures::{bitmap_entry, entry_set, Builder, CLUSTER, CLUSTER_COUNT, SECTOR};
 use fs_exfat::primitives::{FAT_BAD, FAT_END};
@@ -22,17 +22,22 @@ const FAT_SECTORS: u32 = 4;
 const BITMAP_BYTES: u64 = CLUSTER_COUNT.div_ceil(8) as u64;
 const SECOND_BITMAP: u32 = 4;
 
-/// A reader of the specification's layout, independent of the crate.
-struct Spec<'a>(&'a [u8]);
+/// A reader of the specification's layout, independent of the crate. It
+/// reads the volume's file a field at a time.
+struct Spec<'a>(&'a FileVolume);
 
 impl Spec<'_> {
+    fn byte(&self, at: usize) -> u8 {
+        self.0.read(at as u64, 1)[0]
+    }
+
     fn u32_at(&self, at: usize) -> u32 {
-        u32::from_le_bytes(self.0[at..at + 4].try_into().unwrap())
+        u32::from_le_bytes(self.0.read(at as u64, 4).try_into().unwrap())
     }
 
     /// BytesPerSectorShift, boot byte 108 (section 3.1.14).
     fn sector(&self) -> usize {
-        1 << self.0[108]
+        1 << self.byte(108)
     }
 
     /// ClusterCount, boot bytes 92-95 (section 3.1.9).
@@ -54,7 +59,7 @@ impl Spec<'_> {
     /// Cluster 2 starts at ClusterHeapOffset, bytes 88-91 (sections 3.1.8,
     /// 3.1.15 and 5.1).
     fn cluster(&self, cluster: u32) -> usize {
-        let size = self.sector() << self.0[109];
+        let size = self.sector() << self.byte(109);
         self.u32_at(88) as usize * self.sector() + (cluster as usize - 2) * size
     }
 
@@ -74,14 +79,14 @@ impl Spec<'_> {
     /// entry of type 81h whose BitmapIdentifier, bit 0 of byte 1, is `n`
     /// (sections 7.1 and 7.1.2.1), followed through FAT `n`.
     fn bitmap(&self, n: usize) -> Vec<usize> {
-        let size = self.sector() << self.0[109];
+        let size = self.sector() << self.byte(109);
         let root = self.chain(n, self.u32_at(96));
         let entry = root
             .iter()
             .flat_map(|cluster| (0..size).step_by(32).map(|at| self.cluster(*cluster) + at))
-            .find(|at| self.0[*at] == 0x81 && usize::from(self.0[at + 1] & 1) == n)
+            .find(|at| self.byte(*at) == 0x81 && usize::from(self.byte(*at + 1) & 1) == n)
             .unwrap();
-        let length = u64::from_le_bytes(self.0[entry + 24..entry + 32].try_into().unwrap());
+        let length = u64::from_le_bytes(self.0.read(entry as u64 + 24, 8).try_into().unwrap());
         self.chain(n, self.u32_at(entry + 20))
             .iter()
             .flat_map(|cluster| (0..size).map(|at| self.cluster(*cluster) + at))
@@ -92,7 +97,7 @@ impl Spec<'_> {
     /// Bit `cluster - 2` of a bitmap, lowest-order bit first (section 7.1.5).
     fn bit(&self, bitmap: &[usize], cluster: u32) -> u32 {
         let index = cluster as usize - 2;
-        u32::from(self.0[bitmap[index / 8]] >> (index % 8) & 1)
+        u32::from(self.byte(bitmap[index / 8]) >> (index % 8) & 1)
     }
 
     /// Every heap cluster the two FATs, then the two bitmaps, record
@@ -144,8 +149,9 @@ fn allocate(image: &mut [u8], bitmap: u32, clusters: &[u32]) {
 
 /// A two-FAT volume with ActiveFat 1. The Second FAT and bitmap give
 /// `data.bin` clusters 10 to 12; the stale First pair still holds it as two
-/// clusters, cluster 20 as bad and a freed chain 30, 31.
-fn texfat() -> Vec<u8> {
+/// clusters, cluster 20 as bad and a freed chain 30, 31. Built in memory,
+/// then written to its file.
+fn texfat() -> FileVolume {
     let mut image = Builder::new().image;
     for start in [0, 12 * SECTOR] {
         put32(&mut image, start + 84, FAT_SECTORS);
@@ -175,7 +181,7 @@ fn texfat() -> Vec<u8> {
     fat(&mut image, 1, 12, FAT_END);
     allocate(&mut image, 2, &[2, 3, 4, 10, 11, 20]);
     allocate(&mut image, SECOND_BITMAP, &[2, 3, 4, 10, 11, 12]);
-    image
+    on_disk("texfat", &image)
 }
 
 fn compare(source: &dyn BlockRead) -> (Vec<CopyDifference>, CopyReport) {
@@ -198,7 +204,7 @@ fn both_fats_and_bitmaps_are_compared_cluster_by_cluster_at_their_offsets() {
         [(CopyKind::Bitmap, 12), (CopyKind::Bitmap, 20)]
     );
 
-    let (found, report) = compare(&Bytes(image.clone()));
+    let (found, report) = compare(&image.read_only());
     assert_eq!(found, expected);
     let pair = |copy, fat_sector: u64, bitmap| CopyPair {
         copy,
@@ -232,7 +238,7 @@ fn both_fats_and_bitmaps_are_compared_cluster_by_cluster_at_their_offsets() {
     // 128 to ClusterCount + 1 are not compared, and their bytes are reported.
     let sector = Extent::new(28 * SECTOR as u64 + SECTOR as u64, SECTOR as u64);
     let failing = Failing {
-        inner: Bytes(image.clone()),
+        inner: OnDisk::new(image.snapshot()),
         bad: vec![sector],
     };
     let (found, report) = compare(&failing);
@@ -241,7 +247,7 @@ fn both_fats_and_bitmaps_are_compared_cluster_by_cluster_at_their_offsets() {
     assert_eq!(report.fat_compared, heap - lost);
     assert_eq!(report.unreadable, [Extent::new(sector.offset, lost * 4)]);
 
-    let source = Bytes(image);
+    let source = OnDisk::new(image);
     let mut first = Vec::new();
     let report = ExfatSalvage::probe(&source)
         .fat_copies(&source, &mut |difference| {
@@ -256,7 +262,7 @@ fn both_fats_and_bitmaps_are_compared_cluster_by_cluster_at_their_offsets() {
     );
 
     // One FAT: nothing to compare, and no second pair to walk.
-    let single = Bytes(Builder::new().image);
+    let single = disk(Builder::new().image);
     let (found, report) = compare(&single);
     assert!(found.is_empty() && report.pairs.len() == 1);
     assert_eq!((report.fat_compared, report.bitmap_compared), (0, 0));
@@ -269,7 +275,7 @@ fn both_fats_and_bitmaps_are_compared_cluster_by_cluster_at_their_offsets() {
 fn the_inactive_pair_gives_its_own_chains_as_evidence_not_damage() {
     let image = texfat();
     let spec = Spec(&image);
-    let source = Bytes(image.clone());
+    let source = image.read_only();
     let active = ExfatSalvage::probe(&source);
     assert_eq!(active.fat(), Some(FatCopy::Second));
     let inactive = active.with_fat(FatCopy::First).unwrap();
@@ -317,15 +323,15 @@ fn the_inactive_pair_gives_its_own_chains_as_evidence_not_damage() {
 
     // The differences are not damage: making the stale pair a copy of the
     // active one changes nothing the damage report says.
-    let mut agreeing = image.clone();
+    let agreeing = image.snapshot();
     let (first, second) = (spec.fat(0), spec.fat(1));
-    agreeing.copy_within(second..second + 4 * SECTOR, first);
-    let bitmaps = (position(2) as usize, position(SECOND_BITMAP) as usize);
-    agreeing.copy_within(bitmaps.1..bitmaps.1 + CLUSTER, bitmaps.0);
-    let (found, _) = compare(&Bytes(agreeing.clone()));
+    agreeing.write(first as u64, &agreeing.read(second as u64, 4 * SECTOR));
+    let bitmaps = (position(2), position(SECOND_BITMAP));
+    agreeing.write(bitmaps.0, &agreeing.read(bitmaps.1, CLUSTER));
+    let (found, _) = compare(&agreeing.read_only());
     assert!(found.is_empty());
-    let damage = |image: Vec<u8>| {
-        let source = Bytes(image);
+    let damage = |image: FileVolume| {
+        let source = image.read_only();
         let mut found = Vec::new();
         ExfatSalvage::probe(&source)
             .report_damage(&source, &mut found)
@@ -351,9 +357,9 @@ fn a_main_boot_sector_failing_its_checksum_still_gives_the_volume_flags() {
     put16(&mut image, 106, 0b111);
     put16(&mut image, backup + 106, 0);
     // The main Boot Checksum sector (sector 11) no longer matches.
-    image[11 * SECTOR] ^= 0xFF;
+    edit8(&mut image, 11 * SECTOR, |byte| byte ^ 0xFF);
 
-    let source = Bytes(image.clone());
+    let source = image.read_only();
     let adapter = ExfatSalvage::probe(&source);
     assert_eq!(
         adapter.fat(),
@@ -389,7 +395,7 @@ fn a_main_boot_sector_failing_its_checksum_still_gives_the_volume_flags() {
 
     // With the main region unreadable, the backup's flags are all there is.
     let failing = Failing {
-        inner: Bytes(image),
+        inner: OnDisk::new(image),
         bad: vec![Extent::new(0, SECTOR as u64)],
     };
     let adapter = ExfatSalvage::probe(&failing);

@@ -6,7 +6,8 @@
 //! `tests/images.rs` compares the same layers with the Linux kernel's
 //! listing of kernel-made volumes.
 
-use crate::write_support::Memory;
+use crate::write_support::{Disk, FileVolume};
+use fs_core::layers::conformance::salvage::Overlay;
 use fs_core::layers::conformance::{self, Expected, Limits};
 use fs_core::layers::salvage::{DamageKind, Integrity};
 use fs_core::layers::{FileAPI, HealthState, OpenVolume, PrimitiveAPI, Recognition, VolumeAPI};
@@ -25,9 +26,9 @@ fn content(seed: u32, length: usize) -> Vec<u8> {
 }
 
 /// Files in the root and two levels down, one of them empty, at `sector`
-/// bytes per sector and 4 KiB clusters.
-fn volume(sector: u32) -> Vec<u8> {
-    let device = Memory::new(vec![0; VOLUME_BYTES as usize]);
+/// bytes per sector and 4 KiB clusters, on disk.
+fn volume(sector: u32) -> Disk {
+    let device = Disk::blank("layers", VOLUME_BYTES);
     mkfs::format(
         &device,
         &FormatOptions {
@@ -49,33 +50,13 @@ fn volume(sector: u32) -> Vec<u8> {
         .write_file("/dir/deeper/inner.bin", &content(3, 9_000))
         .unwrap();
     mounted.unmount().unwrap();
-    device.snapshot()
+    device
 }
 
-struct Bytes(Vec<u8>);
-
-impl BlockRead for Bytes {
-    fn read_at(&self, offset: u64, output: &mut [u8]) -> fs_core::Result<()> {
-        let range = usize::try_from(offset)
-            .ok()
-            .and_then(|start| Some(start..start.checked_add(output.len())?))
-            .filter(|range| range.end <= self.0.len())
-            .ok_or(fs_core::Error::OutOfBounds {
-                offset,
-                len: output.len() as u64,
-                size: self.0.len() as u64,
-            })?;
-        output.copy_from_slice(&self.0[range]);
-        Ok(())
-    }
-
-    fn size_bytes(&self) -> u64 {
-        self.0.len() as u64
-    }
-}
-
-fn source(image: Vec<u8>) -> Arc<dyn BlockRead> {
-    Arc::new(Bytes(image))
+/// The volume's file, read-only. The test keeps the volume alive while the
+/// source is open.
+fn source(image: &FileVolume) -> Arc<dyn BlockRead> {
+    Arc::new(image.read_only())
 }
 
 fn expected() -> Vec<Expected> {
@@ -95,8 +76,9 @@ fn expected() -> Vec<Expected> {
 #[test]
 fn every_layer_conforms_at_512_and_4096_bytes_per_sector() {
     for sector in [512, 4096] {
-        let volume = ExfatVolume::open(source(volume(sector)))
-            .unwrap_or_else(|error| panic!("{sector}: {error}"));
+        let image = volume(sector);
+        let volume =
+            ExfatVolume::open(source(&image)).unwrap_or_else(|error| panic!("{sector}: {error}"));
         assert_eq!(volume.format(), "exfat");
         let geometry = volume.geometry().unwrap();
         assert_eq!(geometry.sector_size, sector);
@@ -112,29 +94,32 @@ fn every_layer_conforms_at_512_and_4096_bytes_per_sector() {
 #[test]
 fn probe_tells_a_healthy_volume_from_a_damaged_one_and_from_none() {
     let healthy = volume(4096);
-    let probe = ExfatVolume::probe(&Bytes(healthy.clone())).unwrap();
+    let probe = ExfatVolume::probe(&*source(&healthy)).unwrap();
     assert_eq!(probe.recognition, Recognition::Yes, "{probe:?}");
     assert_eq!(probe.declared_bytes, Some(VOLUME_BYTES));
-    let probe = ExfatVolume::probe(&Bytes(damaged_main(healthy))).unwrap();
+    let probe = ExfatVolume::probe(&*damaged_main(&healthy)).unwrap();
     assert_eq!(probe.recognition, Recognition::Damaged, "{probe:?}");
-    let probe = ExfatVolume::probe(&Bytes(vec![0; 1 << 20])).unwrap();
+    let zeros = FileVolume::new("zeros", 1 << 20);
+    let probe = ExfatVolume::probe(&*source(&zeros)).unwrap();
     assert_eq!(probe.recognition, Recognition::No, "{probe:?}");
 }
 
 /// One byte of the main boot region's first extended boot sector changed,
-/// so its checksum fails and its fields still decode.
-fn damaged_main(mut image: Vec<u8>) -> Vec<u8> {
-    let sector = 1usize << image[108];
-    image[sector + 7] ^= 0x5a;
-    image
+/// so its checksum fails and its fields still decode: the volume with that
+/// one byte patched over it.
+fn damaged_main(image: &FileVolume) -> Arc<dyn BlockRead> {
+    let sector = 1u64 << image.read(108, 1)[0];
+    let byte = image.read(sector + 7, 1)[0] ^ 0x5a;
+    Arc::new(Overlay::new(source(image)).patch(sector + 7, vec![byte]))
 }
 
 #[test]
 fn a_damaged_main_boot_region_opens_for_salvage_only_and_conforms() {
     for sector in [512, 4096] {
-        let image = damaged_main(volume(sector));
-        assert!(ExfatVolume::open(source(image.clone())).is_err());
-        let volume = ExfatVolume::open_for_salvage(source(image)).unwrap();
+        let healthy = volume(sector);
+        let image = damaged_main(&healthy);
+        assert!(ExfatVolume::open(image.clone()).is_err());
+        let volume = ExfatVolume::open_for_salvage(image).unwrap();
         let copies = volume.superblocks().unwrap();
         assert_eq!(copies.len(), 2);
         assert_eq!(copies[0].integrity, Integrity::Failed);
@@ -161,9 +146,10 @@ fn a_damaged_main_boot_region_opens_for_salvage_only_and_conforms() {
 
 #[test]
 fn volume_dirty_reads_as_needing_recovery() {
-    let mut image = volume(512);
-    image[106] |= 0b10;
-    let volume = ExfatVolume::open(source(image)).unwrap();
+    let image = volume(512);
+    let flags = image.read(106, 1)[0] | 0b10;
+    image.write(106, &[flags]);
+    let volume = ExfatVolume::open(source(&image)).unwrap();
     let health = volume.health().unwrap();
     assert_eq!(health.state, HealthState::NeedsRecovery, "{health:?}");
     assert_eq!(health.findings.len(), 1, "{health:?}");

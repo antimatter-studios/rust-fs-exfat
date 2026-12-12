@@ -19,9 +19,9 @@
 //! | [`Rule::StrictRejects`] | The strict API accepts the healthy image and rejects every damaged one, and a source it cannot read at all. |
 //! | [`Rule::Capabilities`] | A missing feature is refused with `Unsupported` naming it, never answered with an empty result; a supported feature is never refused and is exercised at least once, deleted candidates and their extents included. |
 //!
-//! Every check reads through an in-memory source that implements only
-//! `BlockRead`. Its reads fail wherever they touch a range a case marks
-//! unreadable, widened to whole 512-byte sectors as on failing media.
+//! Every check reads through a source that implements only `BlockRead`. Its
+//! reads fail wherever they touch a range a case marks unreadable, widened to
+//! whole 512-byte sectors as on failing media.
 //!
 //! Images come from the driver, because only the driver can encode its
 //! format. From the healthy image the set also derives two sources of its own:
@@ -32,6 +32,14 @@
 //! damage report holds an error-severity finding that explains it, and a read
 //! by extent may fail only over unreadable bytes. Any other refusal is the
 //! salvage path rejecting damage.
+//!
+//! # Two ways to give the images
+//!
+//! Use [`SourceDriver`] and [`run_sources`]: the healthy image is a source to
+//! read, a file for one, and each damaged case is a source of its own, usually
+//! an `fs_core::layers::conformance::salvage::Overlay` of its damage on the
+//! healthy one. No image is held in memory. [`Driver`] and [`run`] hand every
+//! image over as a `Vec<u8>`, held whole in memory.
 //!
 //! A rule that ran no checks fails the report: a set that quietly declines to
 //! run reads exactly like one that passes. A driver runs it from a test:
@@ -61,6 +69,7 @@ use std::collections::HashSet;
 use std::fmt;
 use std::io;
 use std::ops::ControlFlow;
+use std::sync::Arc;
 
 /// Candidates per source whose stops, resumes and own-record scans are checked.
 const SAMPLE: usize = 32;
@@ -159,6 +168,80 @@ impl Damaged {
     pub fn unreadable(mut self, extent: Extent) -> Self {
         self.unreadable.push(extent);
         self
+    }
+}
+
+/// A [`Driver`] whose images are sources to read rather than bytes held in
+/// memory. [`run_sources`] checks it by the same rules as [`run`].
+#[deprecated(
+    since = "0.5.0",
+    note = "use rust_fs_core::layers::conformance::salvage::SourceDriver"
+)]
+pub trait SourceDriver {
+    /// As [`Driver::Adapter`].
+    type Adapter: SalvageAdapter<Detail: PartialEq>;
+    /// As [`Driver::StrictError`].
+    type StrictError: fmt::Debug;
+
+    /// As [`Driver::salvage`].
+    fn salvage(&self, source: &dyn BlockRead) -> Self::Adapter;
+
+    /// As [`Driver::strict`].
+    fn strict(&self, source: &dyn BlockRead) -> Result<(), Self::StrictError>;
+
+    /// As [`Driver::healthy`], as a source: an image file opened read-only,
+    /// for one.
+    fn healthy(&self) -> Arc<dyn BlockRead>;
+
+    /// As [`Driver::damaged`]. `healthy` is the source
+    /// [`SourceDriver::healthy`] returned, for the cases that damage it
+    /// through an overlay.
+    fn damaged(&self, healthy: &Arc<dyn BlockRead>) -> Vec<DamagedSource>;
+}
+
+/// One damaged source and the evidence its damage must leave: [`Damaged`]
+/// without the image in memory.
+#[derive(Clone)]
+#[deprecated(
+    since = "0.5.0",
+    note = "use rust_fs_core::layers::conformance::salvage::DamagedSource"
+)]
+pub struct DamagedSource {
+    /// Names the case in violations.
+    pub name: String,
+    pub source: Arc<dyn BlockRead>,
+    /// Byte ranges whose reads fail, widened to whole sectors.
+    pub unreadable: Vec<Extent>,
+    pub evidence: Evidence,
+}
+
+impl DamagedSource {
+    pub fn new(name: impl Into<String>, source: Arc<dyn BlockRead>, evidence: Evidence) -> Self {
+        Self {
+            name: name.into(),
+            source,
+            unreadable: Vec::new(),
+            evidence,
+        }
+    }
+
+    /// Makes reads that touch `extent` fail, as on failing media.
+    #[must_use]
+    pub fn unreadable(mut self, extent: Extent) -> Self {
+        self.unreadable.push(extent);
+        self
+    }
+}
+
+impl fmt::Debug for DamagedSource {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("DamagedSource")
+            .field("name", &self.name)
+            .field("size", &self.source.size_bytes())
+            .field("unreadable", &self.unreadable)
+            .field("evidence", &self.evidence)
+            .finish()
     }
 }
 
@@ -324,6 +407,15 @@ impl fmt::Display for Report {
     note = "use rust_fs_core::layers::conformance::salvage::run"
 )]
 pub fn run<D: Driver>(driver: &D) -> Report {
+    run_sources(&Whole(driver))
+}
+
+/// Runs the conformance set against a driver whose images are sources.
+#[deprecated(
+    since = "0.5.0",
+    note = "use rust_fs_core::layers::conformance::salvage::run_sources"
+)]
+pub fn run_sources<D: SourceDriver>(driver: &D) -> Report {
     let mut run = Run {
         driver,
         report: Report::default(),
@@ -331,21 +423,79 @@ pub fn run<D: Driver>(driver: &D) -> Report {
         probed: HashSet::new(),
     };
     run.types();
-    let healthy = Image::new(driver.healthy(), &[]);
+    let source = driver.healthy();
+    let healthy = Image::new(source.clone(), &[]);
     let observed = run.examine("healthy", Input::Healthy, &healthy);
     run.healthy(&healthy, &observed);
-    let cases = driver.damaged();
+    let cases = driver.damaged(&source);
     run.check(Rule::Reported, "damaged", !cases.is_empty(), || {
         "the driver supplies no damaged images".into()
     });
     for case in cases {
-        let image = Image::new(case.image, &case.unreadable);
+        let image = Image::new(case.source, &case.unreadable);
         let seen = run.examine(&case.name, Input::Damaged, &image);
         run.damaged(&case.name, &image, case.evidence, &seen);
     }
     run.unreadable(&healthy, &observed);
     run.exercised(&observed.capabilities);
     run.report
+}
+
+/// A whole image in memory, as a source: the images a [`Driver`] hands over.
+struct Bytes(Vec<u8>);
+
+impl BlockRead for Bytes {
+    fn read_at(&self, offset: u64, output: &mut [u8]) -> fs_core::Result<()> {
+        let bytes = usize::try_from(offset)
+            .ok()
+            .and_then(|start| self.0.get(start..start.checked_add(output.len())?));
+        let Some(bytes) = bytes else {
+            return Err(fs_core::Error::OutOfBounds {
+                offset,
+                len: output.len() as u64,
+                size: self.size_bytes(),
+            });
+        };
+        output.copy_from_slice(bytes);
+        Ok(())
+    }
+
+    fn size_bytes(&self) -> u64 {
+        self.0.len() as u64
+    }
+}
+
+/// A [`Driver`], seen as a [`SourceDriver`].
+struct Whole<'a, D>(&'a D);
+
+impl<D: Driver> SourceDriver for Whole<'_, D> {
+    type Adapter = D::Adapter;
+    type StrictError = D::StrictError;
+
+    fn salvage(&self, source: &dyn BlockRead) -> D::Adapter {
+        self.0.salvage(source)
+    }
+
+    fn strict(&self, source: &dyn BlockRead) -> Result<(), D::StrictError> {
+        self.0.strict(source)
+    }
+
+    fn healthy(&self) -> Arc<dyn BlockRead> {
+        Arc::new(Bytes(self.0.healthy()))
+    }
+
+    fn damaged(&self, _: &Arc<dyn BlockRead>) -> Vec<DamagedSource> {
+        self.0
+            .damaged()
+            .into_iter()
+            .map(|case| DamagedSource {
+                name: case.name,
+                source: Arc::new(Bytes(case.image)),
+                unreadable: case.unreadable,
+                evidence: case.evidence,
+            })
+            .collect()
+    }
 }
 
 impl From<Evidence> for shared::Evidence {
@@ -394,7 +544,7 @@ impl TryFrom<shared::Damaged> for Damaged {
     }
 }
 
-type Detail<D> = <<D as Driver>::Adapter as SalvageAdapter>::Detail;
+type Detail<D> = <<D as SourceDriver>::Adapter as SalvageAdapter>::Detail;
 
 /// Whether a source holds damage. Verbs may refuse only damaged input, and
 /// only for the reasons the trait documents.
@@ -442,7 +592,7 @@ struct Run<'d, D> {
     probed: HashSet<Feature>,
 }
 
-impl<D: Driver> Run<'_, D> {
+impl<D: SourceDriver> Run<'_, D> {
     fn check(&mut self, rule: Rule, case: &str, passed: bool, detail: impl FnOnce() -> String) {
         self.report.record(rule, case, passed, detail);
     }
@@ -453,7 +603,7 @@ impl<D: Driver> Run<'_, D> {
     /// deserialize without borrowing anything.
     #[allow(clippy::type_complexity)]
     fn types(&mut self) {
-        type Adapter<D> = <D as Driver>::Adapter;
+        type Adapter<D> = <D as SourceDriver>::Adapter;
         let _: fn(
             &Adapter<D>,
             &dyn BlockRead,
@@ -1136,7 +1286,8 @@ impl<D: Driver> Run<'_, D> {
         let span = Extent::new(extent.offset, length);
         match result {
             Ok(count) => {
-                let same = count == output.len() && subject.image.slice(span) == Some(&output[..]);
+                let same = count == output.len()
+                    && subject.image.slice(span).as_deref() == Some(&output[..]);
                 self.check(Rule::Consistency, case, same, || {
                     format!("reading {span:?} by extent returned {count} byte(s) other than the source holds")
                 });
@@ -1174,8 +1325,8 @@ impl<D: Driver> Run<'_, D> {
         let span = Extent::new(probe.offset + into, count);
         match result {
             Ok(read) => {
-                let same =
-                    read as u64 == count && image.slice(span) == Some(&output[..count as usize]);
+                let same = read as u64 == count
+                    && image.slice(span).as_deref() == Some(&output[..count as usize]);
                 self.check(Rule::Consistency, case, same, || {
                     format!("reading {probe:?} from {into} bytes in, into a short buffer, did not return {span:?}")
                 });
@@ -1509,7 +1660,7 @@ impl<D: Driver> Run<'_, D> {
                 PlanStep::Bytes(bytes) => expected.extend_from_slice(bytes),
                 PlanStep::Zeros(length) => expected.resize(expected.len() + *length as usize, 0),
                 PlanStep::Extent(extent) => {
-                    expected.extend_from_slice(image.slice(*extent).unwrap_or_default())
+                    expected.extend_from_slice(&image.slice(*extent).unwrap_or_default())
                 }
                 PlanStep::Clusters { .. } => {}
             }
@@ -1636,7 +1787,7 @@ impl<D: Driver> Run<'_, D> {
     fn unreadable(&mut self, healthy: &Image, observed: &Observed<Detail<D>>) {
         let size = healthy.size();
         let whole = Extent::new(0, size);
-        let dead = Image::new(healthy.bytes.clone(), &[whole]);
+        let dead = Image::new(healthy.source.clone(), &[whole]);
         let case = "every read fails";
 
         // An adapter keeps format context only, so one built from the healthy
@@ -1684,7 +1835,7 @@ impl<D: Driver> Run<'_, D> {
             return;
         };
         let case = "first record unreadable";
-        let image = Image::new(healthy.bytes.clone(), &[first.location]);
+        let image = Image::new(healthy.source.clone(), &[first.location]);
         let adapter = self.driver.salvage(&image);
         let mut found = Vec::new();
         if let Ok(report) = adapter.find_candidates(&image, whole, &mut found) {
@@ -1776,16 +1927,18 @@ fn joined(extents: &[Extent]) -> Vec<Extent> {
     joined
 }
 
-/// The source every check reads: an in-memory image with no write path,
-/// whose reads fail wherever they touch an unreadable sector.
+/// The source every check reads: the driver's source, with no write path,
+/// whose reads fail wherever they touch an unreadable sector. Sources derived
+/// from the healthy one share it: nothing is copied.
 struct Image {
-    bytes: Vec<u8>,
+    source: Arc<dyn BlockRead>,
+    size: u64,
     unreadable: Vec<Extent>,
 }
 
 impl Image {
-    fn new(bytes: Vec<u8>, unreadable: &[Extent]) -> Self {
-        let size = bytes.len() as u64;
+    fn new(source: Arc<dyn BlockRead>, unreadable: &[Extent]) -> Self {
+        let size = source.size_bytes();
         let unreadable = unreadable
             .iter()
             .filter(|extent| extent.length > 0 && extent.offset < size)
@@ -1798,39 +1951,47 @@ impl Image {
                 Extent::new(start, end - start)
             })
             .collect();
-        Self { bytes, unreadable }
+        Self {
+            source,
+            size,
+            unreadable,
+        }
     }
 
     fn size(&self) -> u64 {
-        self.bytes.len() as u64
+        self.size
     }
 
     fn overlaps_unreadable(&self, extent: Extent) -> bool {
         self.unreadable.iter().any(|bad| overlaps(*bad, extent))
     }
 
-    fn slice(&self, extent: Extent) -> Option<&[u8]> {
-        let start = usize::try_from(extent.offset).ok()?;
-        let end = usize::try_from(extent.end()?).ok()?;
-        self.bytes.get(start..end)
+    /// The source's own bytes over `extent`, unreadable sectors included, or
+    /// `None` past its end. Only extents a check read back are asked for.
+    fn slice(&self, extent: Extent) -> Option<Vec<u8>> {
+        if extent.end()? > self.size {
+            return None;
+        }
+        let mut bytes = vec![0; usize::try_from(extent.length).ok()?];
+        self.source.read_at(extent.offset, &mut bytes).ok()?;
+        Some(bytes)
     }
 }
 
 impl BlockRead for Image {
     fn read_at(&self, offset: u64, output: &mut [u8]) -> fs_core::Result<()> {
         let extent = Extent::new(offset, output.len() as u64);
-        let Some(bytes) = self.slice(extent) else {
+        if extent.end().is_none_or(|end| end > self.size) {
             return Err(fs_core::Error::OutOfBounds {
                 offset,
                 len: extent.length,
                 size: self.size(),
             });
-        };
+        }
         if self.overlaps_unreadable(extent) {
             return Err(io::Error::other("unreadable sector").into());
         }
-        output.copy_from_slice(bytes);
-        Ok(())
+        self.source.read_at(offset, output)
     }
 
     fn size_bytes(&self) -> u64 {
@@ -1856,6 +2017,7 @@ mod tests {
     //! The set run against a toy format, as conforming drivers and as drivers
     //! that each break one rule. Header: magic, record count, checksum.
     //! Records: 64-byte slots after it, each naming a data extent.
+    //! Its 16 KiB toy images stay in memory: they model one structure.
 
     use super::*;
     use crate::salvage::{CandidateKind, TreeNode};

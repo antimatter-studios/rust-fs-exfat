@@ -1,3 +1,8 @@
+//! The fixture encoders' own output, digested as built: `fs_exfat::fixtures`
+//! returns its images in memory (its public API), so these tests hash each
+//! one and drop it. Tests that read a fixture as a volume write it to a file
+//! first (tests/salvage.rs).
+
 use fs_exfat::fixtures::*;
 use fs_exfat::primitives::FAT_END;
 use sha2::{Digest, Sha256};

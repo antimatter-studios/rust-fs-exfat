@@ -9,7 +9,7 @@
 #![allow(deprecated)]
 
 use super::interface_support;
-use super::support::{self, Bytes};
+use super::support::{self, FileVolume};
 use fs_exfat::check::{check_device, spec_deviations, CheckReport, DeviationReport, Rule};
 use fs_exfat::salvage::Severity;
 use std::collections::BTreeSet;
@@ -58,12 +58,31 @@ fn case(rule: Rule, offset: usize, strict: Strict, edit: fn(&mut Vec<u8>)) -> Ca
     }
 }
 
-/// The interface image with a correct PercentInUse: 8 of its 100 clusters
-/// are allocated. The backup's PercentInUse is stale (section 3.1.18).
+/// The bytes a case edits: the first 64 KiB of the interface image, which
+/// hold all its structures (they end in sector 39). The rest of its 2 MiB is
+/// zeros, so a case edits these in memory and [`volume`] puts them on disk.
+const HEAD: usize = 64 * 1024;
+
+/// The interface image's structures with a correct PercentInUse: 8 of its
+/// 100 clusters are allocated. The backup's PercentInUse is stale (section
+/// 3.1.18).
 fn image() -> Vec<u8> {
-    let mut bytes = interface_support::image();
+    let mut bytes = interface_support::image().read(0, HEAD);
     bytes[112] = 8;
     bytes
+}
+
+/// The 2 MiB volume on disk whose first bytes are `bytes`.
+fn volume(bytes: &[u8]) -> FileVolume {
+    let volume = support::blank("deviations", support::VOLUME_BYTES);
+    volume.write(0, bytes);
+    volume
+}
+
+/// The strict check of the volume whose first bytes are `bytes`.
+fn checked(bytes: &[u8]) -> fs_exfat::Result<CheckReport> {
+    let volume = volume(bytes);
+    check_device(volume.read_only())
 }
 
 /// Applies `edit` to both boot regions and reseals each one's checksum.
@@ -113,7 +132,8 @@ fn upcase(bytes: &mut [u8], words: &[u16]) {
 }
 
 fn deviations(bytes: &[u8]) -> DeviationReport {
-    spec_deviations(Bytes(bytes.to_vec()))
+    let volume = volume(bytes);
+    spec_deviations(volume.read_only())
 }
 
 /// The (rule, offset) pairs of a report.
@@ -140,7 +160,7 @@ fn verdict(report: &CheckReport) -> (bool, u64, u64, u64, u64, u64, bool, bool) 
 }
 
 fn run(cases: &[Case]) {
-    let clean = check_device(Bytes(image())).unwrap();
+    let clean = checked(&image()).unwrap();
     for case in cases {
         let id = case.rule.id();
         let mut bytes = image();
@@ -159,7 +179,7 @@ fn run(cases: &[Case]) {
         assert_eq!(found.section, case.rule.section(), "{id}");
         assert_eq!(found.severity, case.rule.severity(), "{id}");
         assert!(found.length > 0, "{id}");
-        match (case.strict, check_device(Bytes(bytes))) {
+        match (case.strict, checked(&bytes)) {
             (Strict::Accepts, Ok(checked)) => {
                 assert_eq!(checked.deviations, report, "{id}");
                 assert_eq!(verdict(&checked), verdict(&clean), "{id}");
@@ -346,7 +366,7 @@ fn compressed_upcase_deviations_point_at_their_words() {
         &[upcase_start(), vec![0xFFFF, 65412, 0xFFFF, 1]].concat(),
     );
     assert_eq!(places(&deviations(&bytes)), places(&deviations(&image())));
-    assert!(check_device(Bytes(bytes)).is_ok());
+    assert!(checked(&bytes).is_ok());
 
     // A word after the mapping of FFFFh is reported where it lies.
     let mut bytes = image();
@@ -366,7 +386,7 @@ fn compressed_upcase_deviations_point_at_their_words() {
         &[upcase_start(), vec![0xFFFF, 0, 0xFFFF, 65413]].concat(),
     );
     assert_eq!(places(&deviations(&bytes)), places(&deviations(&image())));
-    assert!(check_device(Bytes(bytes)).is_ok());
+    assert!(checked(&bytes).is_ok());
 
     // A run past FFFFh before the last one is one deviation, at its FFFFh and
     // count; the table's coverage past it is unknown, so it is not reported
@@ -383,7 +403,7 @@ fn compressed_upcase_deviations_point_at_their_words() {
     assert_eq!(report.count(Rule::UpcaseCoverage), 0);
     // The 123 mappings before it follow Table 24; the rest are unknown.
     assert_eq!(report.count(Rule::UpcaseMandatory), 0);
-    assert!(check_device(Bytes(bytes)).is_err());
+    assert!(checked(&bytes).is_err());
 
     // 'a' up-cases to 'B': the deviation spans the 30 words that encode the
     // first 128 mappings, not 256 bytes.
@@ -736,7 +756,7 @@ fn the_strict_layer_accepts_volumes_the_specification_allows() {
         let mut bytes = image();
         edit(&mut bytes);
         assert_eq!(places(&deviations(&bytes)), clean);
-        assert!(check_device(Bytes(bytes)).is_ok());
+        assert!(checked(&bytes).is_ok());
     }
 }
 
@@ -778,6 +798,9 @@ fn long_upcase_image() -> Vec<u8> {
     let first = 10usize;
     let clusters = table.len().div_ceil(SECTOR);
     let at = ROOT + (first - 2) * SECTOR;
+    // The table runs past the structures' 64 KiB: the bytes in memory grow
+    // to hold it, and are written to the volume as one region.
+    bytes.resize(bytes.len().max(at + table.len()), 0);
     put(&mut bytes, at, &table);
     for cluster in first..first + clusters {
         let next = if cluster + 1 == first + clusters {
@@ -808,8 +831,9 @@ fn a_compressed_upcase_table_longer_than_128_kib_is_accepted() {
     // Sections 7.2.4 (through 6.3.6 and 6.2.3), 7.2.5 and 7.2.5.1 set no
     // maximum DataLength for the Up-case Table (#76).
     let bytes = long_upcase_image();
-    fs_exfat::volume::Volume::open(Bytes(bytes.clone())).unwrap();
-    check_device(Bytes(bytes.clone())).unwrap();
+    let image = volume(&bytes);
+    fs_exfat::volume::Volume::open(image.read_only()).unwrap();
+    checked(&bytes).unwrap();
     let report = deviations(&bytes);
     assert_eq!(report.of(Rule::UpcaseCoverage).count(), 0, "{report:?}");
     assert!(report.skipped.is_empty(), "{report:?}");

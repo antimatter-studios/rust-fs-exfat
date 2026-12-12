@@ -5,8 +5,7 @@
 
 #![allow(deprecated)]
 
-use super::support::Bytes;
-use super::{damage, has, named, position, scan, volume, Failing};
+use super::{damage, disk, has, named, position, scan, volume, Failing};
 use fs_exfat::fixtures::{upcase_entry, upcase_table, Builder, ROOT_CLUSTER};
 use fs_exfat::primitives::{self, FAT_END};
 use fs_exfat::salvage::{DamageKind, ExfatSalvage, Extent, UpcaseReport};
@@ -57,7 +56,7 @@ fn with_table(words: &[u16]) -> Builder {
 }
 
 fn report(builder: &Builder) -> UpcaseReport {
-    let source = Bytes(builder.image.clone());
+    let source = disk(builder.image.clone());
     ExfatSalvage::probe(&source).upcase_table(&source).unwrap()
 }
 
@@ -79,7 +78,7 @@ fn both_forms_decode_alike_and_drive_name_lookups() {
         assert!(!report.same_name("é", "ée"));
     }
     // A lookup over the candidates a scan found, by the volume's table.
-    let source = Bytes(with_table(&compressed()).image);
+    let source = disk(with_table(&compressed()).image);
     let (_, found) = scan(&source);
     let matched: Vec<_> = found
         .iter()
@@ -100,7 +99,7 @@ fn a_damaged_table_is_reported_and_lookups_fall_back_to_table_24() {
     let mut words = compressed();
     words[29] = 0xFFFF;
     let builder = with_table(&words);
-    let found = damage(&Bytes(builder.image.clone()));
+    let found = damage(&disk(builder.image.clone()));
     let table = Extent::new(position(4), 72);
     assert!(has(&found, DamageKind::Malformed, table, "upcase table"));
     let fallback = report(&builder);
@@ -116,7 +115,7 @@ fn a_damaged_table_is_reported_and_lookups_fall_back_to_table_24() {
     builder.image[position(ROOT_CLUSTER) as usize + 36] ^= 1;
     assert!(!report(&builder).usable);
     let source = Failing {
-        inner: Bytes(with_table(&compressed()).image),
+        inner: disk(with_table(&compressed()).image),
         bad: vec![Extent::new(position(4), 512)],
     };
     let unread = ExfatSalvage::probe(&source).upcase_table(&source).unwrap();
@@ -144,7 +143,7 @@ fn a_checksum_valid_table_that_is_incomplete_or_breaks_table_24_is_reported() {
     let identity = [0xFFFF, 0xFFFF, 0xFFFF];
     for words in [&short[..], &identity[..]] {
         let builder = with_table(words);
-        let found = damage(&Bytes(builder.image.clone()));
+        let found = damage(&disk(builder.image.clone()));
         let table = Extent::new(position(4), 2 * words.len() as u64);
         assert!(
             !found
@@ -173,7 +172,7 @@ fn a_compressed_table_longer_than_128_kib_is_read_and_not_reported() {
     let length = 2 * words.len() as u64;
     assert!(length > 128 << 10);
     let builder = with_table(&words);
-    let found = damage(&Bytes(builder.image.clone()));
+    let found = damage(&disk(builder.image.clone()));
     assert!(
         !found
             .iter()

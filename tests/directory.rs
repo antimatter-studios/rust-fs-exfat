@@ -2,11 +2,12 @@ use crate::support;
 
 use fs_exfat::directory::parse;
 use fs_exfat::volume::Volume;
-use support::{file_set, metadata_volume, put16, put32, put64, seal_set, Bytes};
+use support::{edit8, file_set, metadata_volume, put16, put32, put64, seal_set, Patch};
 
 #[test]
 fn valid_names_metadata_and_multiple_name_entries_decode() {
-    let volume = Volume::open(Bytes(metadata_volume())).unwrap();
+    let image = metadata_volume();
+    let volume = Volume::open(image.read_only()).unwrap();
     for name in ["hello.txt", "a long Unicode name 😀.txt", &"n".repeat(255)] {
         let set = file_set(name, 0x20, 0, 0, false);
         let entries = parse(&set, volume.boot(), volume.upcase(), false).unwrap();
@@ -19,20 +20,21 @@ fn valid_names_metadata_and_multiple_name_entries_decode() {
 #[test]
 fn entry_sets_cross_a_fat_linked_root_cluster_boundary() {
     let mut data = metadata_volume();
-    data[32 * 512 + 96..33 * 512].fill(1);
+    support::fill(&mut data, 32 * 512 + 96, 512 - 96, 1);
     put32(&mut data, 24 * 512 + 2 * 4, 5);
     put32(&mut data, 24 * 512 + 5 * 4, 0xffff_ffff);
-    data[33 * 512] |= 8;
+    edit8(&mut data, 33 * 512, |byte| byte | 8);
     let set = file_set("boundary.txt", 0x20, 0, 0, false);
-    data[33 * 512 - 32..33 * 512].copy_from_slice(&set[..32]);
-    data[35 * 512..35 * 512 + 64].copy_from_slice(&set[32..]);
-    let volume = Volume::open(Bytes(data)).unwrap();
+    data.set(33 * 512 - 32, &set[..32]);
+    data.set(35 * 512, &set[32..]);
+    let volume = Volume::open(data.read_only()).unwrap();
     assert_eq!(volume.root_directory().unwrap()[0].name(), "boundary.txt");
 }
 
 #[test]
 fn checksum_count_order_and_name_hash_damage_are_refused() {
-    let volume = Volume::open(Bytes(metadata_volume())).unwrap();
+    let image = metadata_volume();
+    let volume = Volume::open(image.read_only()).unwrap();
     let valid = file_set("hello.txt", 0x20, 0, 0, false);
     for offset in [2, 20] {
         let mut damaged = valid.clone();
@@ -62,7 +64,8 @@ fn checksum_count_order_and_name_hash_damage_are_refused() {
 
 #[test]
 fn invalid_names_and_case_folded_duplicates_are_refused() {
-    let volume = Volume::open(Bytes(metadata_volume())).unwrap();
+    let image = metadata_volume();
+    let volume = Volume::open(image.read_only()).unwrap();
     for name in [".", "..", "bad/name", "bad\\name", "bad\0name", "bad:name"] {
         assert!(parse(
             &file_set(name, 0, 0, 0, false),
@@ -89,7 +92,8 @@ fn invalid_names_and_case_folded_duplicates_are_refused() {
 
 #[test]
 fn inactive_entries_end_marker_and_benign_extensions_are_handled() {
-    let volume = Volume::open(Bytes(metadata_volume())).unwrap();
+    let image = metadata_volume();
+    let volume = Volume::open(image.read_only()).unwrap();
     let mut set = file_set("hello", 0, 0, 0, false);
     set.extend([0; 32]);
     set[96] = 0xe0;
@@ -111,7 +115,8 @@ fn inactive_entries_end_marker_and_benign_extensions_are_handled() {
 
 #[test]
 fn stream_geometry_and_directory_lengths_are_validated() {
-    let volume = Volume::open(Bytes(metadata_volume())).unwrap();
+    let image = metadata_volume();
+    let volume = Volume::open(image.read_only()).unwrap();
     for (first, length, contiguous) in [
         (0, 1, false),
         (1, 512, false),
@@ -146,22 +151,24 @@ fn stream_geometry_and_directory_lengths_are_validated() {
 #[test]
 fn contiguous_subdirectories_ignore_stale_fat_and_require_allocation() {
     let mut data = metadata_volume();
-    data[33 * 512] |= 8;
+    edit8(&mut data, 33 * 512, |byte| byte | 8);
     let set = file_set("sub", 0x10, 5, 512, true);
-    data[32 * 512 + 96..32 * 512 + 96 + set.len()].copy_from_slice(&set);
+    data.set(32 * 512 + 96, &set);
     let child = file_set("child", 0x20, 0, 0, false);
-    data[35 * 512..35 * 512 + child.len()].copy_from_slice(&child);
-    let volume = Volume::open(Bytes(data.clone())).unwrap();
+    data.set(35 * 512, &child);
+    let volume = Volume::open(data.read_only()).unwrap();
     let root = volume.root_directory().unwrap();
     assert_eq!(volume.read_directory(&root[0]).unwrap()[0].name(), "child");
-    data[33 * 512] &= !8;
-    let volume = Volume::open(Bytes(data)).unwrap();
+    // The first volume is not read again, so the bitmap is cleared in place.
+    edit8(&mut data, 33 * 512, |byte| byte & !8);
+    let volume = Volume::open(data.read_only()).unwrap();
     assert!(volume.read_directory(&root[0]).is_err());
 }
 
 #[test]
 fn benign_primary_sets_require_a_checksum_and_critical_entries_fail() {
-    let volume = Volume::open(Bytes(metadata_volume())).unwrap();
+    let image = metadata_volume();
+    let volume = Volume::open(image.read_only()).unwrap();
     let mut data = vec![0; 64];
     data[0] = 0xa1;
     data[1] = 1;
@@ -182,7 +189,8 @@ fn benign_primary_sets_require_a_checksum_and_critical_entries_fail() {
 
 #[test]
 fn primitive_backed_validation_keeps_error_messages_and_precedence() {
-    let volume = Volume::open(Bytes(metadata_volume())).unwrap();
+    let image = metadata_volume();
+    let volume = Volume::open(image.read_only()).unwrap();
     let valid = file_set("hello", 0x20, 0, 0, false);
     for (offset, value, expected) in [
         (32, 0x40, "directory set checksum or secondary type"),
@@ -229,7 +237,8 @@ fn primitive_backed_validation_keeps_error_messages_and_precedence() {
 
 #[test]
 fn strict_and_recovery_sets_keep_benign_secondaries_past_eighteen() {
-    let volume = Volume::open(Bytes(metadata_volume())).unwrap();
+    let image = metadata_volume();
+    let volume = Volume::open(image.read_only()).unwrap();
     let mut set = file_set("hello", 0x20, 0, 0, false);
     for _ in 0..17 {
         let mut entry = [0; 32];

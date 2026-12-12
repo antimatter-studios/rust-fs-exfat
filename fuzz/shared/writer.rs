@@ -6,11 +6,11 @@ use fs_exfat::volume::{ReadLimits, Volume};
 use fs_exfat::write::{Allocation, SetTimes, WriteVolume};
 use fs_exfat::{Error, Result};
 use std::collections::{BTreeMap, HashSet};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 #[path = "../../tests/write_support/mod.rs"]
 mod support;
-use support::{format, Geometry, Layout, Memory};
+use support::{format, Disk, Geometry, Layout};
 
 pub const WRITE_STEPS: usize = 32;
 pub const WRITE_INPUT_BYTES: usize = 4 + WRITE_STEPS * 9;
@@ -37,26 +37,20 @@ impl WriteFindings {
     }
 }
 
-fn fresh(selector: u8) -> (Memory, &'static Geometry, &'static [u8]) {
-    static IMAGES: OnceLock<Vec<(Vec<u8>, Geometry)>> = OnceLock::new();
-    let images = IMAGES.get_or_init(|| {
-        (0..4)
-            .map(|index| {
-                format(&Layout {
-                    sector_shift: if index & 1 == 0 { 9 } else { 12 },
-                    cluster_shift: if index & 1 == 0 { 3 } else { 0 },
-                    fats: 1 + (index >> 1),
-                    bytes: IMAGE_BYTES as u64,
-                })
-            })
-            .collect()
+/// A newly formatted volume of one of four geometries, on disk, with its
+/// geometry and its backup boot region as formatted. Each case formats its
+/// own: a few structure writes, where a copy of a template would read and
+/// write the whole volume.
+fn fresh(selector: u8) -> (Disk, Geometry, Vec<u8>) {
+    let index = selector & 3;
+    let (disk, geometry) = format(&Layout {
+        sector_shift: if index & 1 == 0 { 9 } else { 12 },
+        cluster_shift: if index & 1 == 0 { 3 } else { 0 },
+        fats: 1 + (index >> 1),
+        bytes: IMAGE_BYTES as u64,
     });
-    let (image, geometry) = &images[usize::from(selector & 3)];
-    (
-        Memory::new(image.clone()).with_block(geometry.sector as u64),
-        geometry,
-        image,
-    )
+    let backup = disk.read((geometry.sector * 12) as u64, geometry.sector * 12);
+    (disk.with_block(geometry.sector as u64), geometry, backup)
 }
 
 fn limits() -> ReadLimits {
@@ -74,19 +68,20 @@ fn commands(data: &[u8], header: usize, width: usize) -> impl Iterator<Item = &[
         .take(WRITE_STEPS)
 }
 
-fn clean(device: &Memory, geometry: &Geometry, original: &[u8]) -> Volume<Memory> {
-    let image = device.snapshot();
-    assert_eq!(image.len(), IMAGE_BYTES);
-    let backup = geometry.sector * 12..geometry.sector * 24;
-    assert_eq!(image[backup.clone()], original[backup]);
+/// `backup` is the backup boot region as formatted. The structures checked
+/// are read from the volume, each on its own.
+fn clean(device: &Disk, geometry: &Geometry, backup: &[u8]) -> Volume<Disk> {
+    assert_eq!(device.len(), IMAGE_BYTES as u64);
+    let sector = geometry.sector;
+    assert_eq!(device.read((sector * 12) as u64, sector * 12), backup);
     for copy in 1..usize::from(geometry.fats) {
         assert_eq!(
-            geometry.fat_bytes(&image, 0),
-            geometry.fat_bytes(&image, copy)
+            geometry.fat_bytes(device, 0),
+            geometry.fat_bytes(device, copy)
         );
         assert_eq!(
-            geometry.bitmap_bytes(&image, 0),
-            geometry.bitmap_bytes(&image, copy)
+            geometry.bitmap_bytes(device, 0),
+            geometry.bitmap_bytes(device, copy)
         );
     }
     let reader = Volume::open_with_limits(device.clone(), limits()).unwrap();
@@ -159,7 +154,7 @@ pub fn write_allocation_findings(data: &[u8]) -> WriteFindings {
     }
     assert_eq!(volume.free_clusters(), initial_free);
     volume.unmount().unwrap();
-    clean(&device, geometry, original);
+    clean(&device, &geometry, &original);
     findings.clean = true;
     findings
 }
@@ -415,7 +410,7 @@ pub fn write_sequence_findings(data: &[u8]) -> WriteFindings {
     }
     let result = volume.unmount();
     if result.is_ok() {
-        let reader = clean(&device, geometry, original);
+        let reader = clean(&device, &geometry, &original);
         assert_eq!(tree(&reader), model);
         assert_eq!(
             reader.metadata().label.as_deref(),
@@ -423,7 +418,7 @@ pub fn write_sequence_findings(data: &[u8]) -> WriteFindings {
         );
         findings.clean = true;
     } else {
-        assert_ne!(device.snapshot()[106] & 2, 0);
+        assert_ne!(device.read(106, 1)[0] & 2, 0);
     }
     findings
 }
@@ -438,7 +433,7 @@ struct Fault {
 
 #[derive(Clone)]
 struct Failing {
-    memory: Memory,
+    disk: Disk,
     fault: Arc<Mutex<Fault>>,
 }
 
@@ -459,18 +454,18 @@ impl Failing {
 impl BlockRead for Failing {
     fn read_at(&self, offset: u64, output: &mut [u8]) -> fs_core::Result<()> {
         self.access(0)?;
-        self.memory.read_at(offset, output)
+        self.disk.read_at(offset, output)
     }
 
     fn size_bytes(&self) -> u64 {
-        self.memory.size_bytes()
+        self.disk.size_bytes()
     }
 }
 
 impl BlockDevice for Failing {
     fn write_at(&self, offset: u64, data: &[u8]) -> fs_core::Result<()> {
         self.access(1)?;
-        self.memory.write_at(offset, data)
+        self.disk.write_at(offset, data)
     }
 
     fn flush(&self) -> fs_core::Result<()> {
@@ -489,7 +484,7 @@ pub fn write_failure_findings(data: &[u8]) -> WriteFindings {
     if data.len() < 4 {
         return WriteFindings::default();
     }
-    let (memory, geometry, original) = fresh(data[0]);
+    let (disk, geometry, original) = fresh(data[0]);
     let fault = Arc::new(Mutex::new(Fault {
         armed: data[3] & 1 != 0,
         kind: data[1] % 3,
@@ -497,7 +492,7 @@ pub fn write_failure_findings(data: &[u8]) -> WriteFindings {
         hits: 0,
     }));
     let device = Failing {
-        memory: memory.clone(),
+        disk: disk.clone(),
         fault: fault.clone(),
     };
     let mut findings = WriteFindings::default();
@@ -545,7 +540,7 @@ pub fn write_failure_findings(data: &[u8]) -> WriteFindings {
     }
     fault.lock().unwrap().armed = false;
     findings.injected = fault.lock().unwrap().hits;
-    let before = memory.snapshot();
+    let before = disk.snapshot();
     let probe = volume.set_label("PROBE");
     if let Err(error) = probe {
         findings.poisoned = true;
@@ -553,18 +548,18 @@ pub fn write_failure_findings(data: &[u8]) -> WriteFindings {
             matches!(error, Error::Invalid(reason) if reason.contains("earlier write failed")),
             "{error:?}"
         );
-        assert_eq!(memory.snapshot(), before);
+        assert_eq!(disk.differences(&before, 512), Vec::<u64>::new());
         assert!(volume.set_label("REFUSED").is_err());
-        assert_eq!(memory.snapshot(), before);
+        assert_eq!(disk.differences(&before, 512), Vec::<u64>::new());
         assert!(volume.unmount().is_err());
-        assert_ne!(memory.snapshot()[106] & 2, 0);
+        assert_ne!(disk.read(106, 1)[0] & 2, 0);
     } else {
         volume.free(allocation).unwrap();
         for allocation in extras {
             volume.free(allocation).unwrap();
         }
         volume.unmount().unwrap();
-        clean(&memory, geometry, original);
+        clean(&disk, &geometry, &original);
         findings.clean = true;
     }
     findings

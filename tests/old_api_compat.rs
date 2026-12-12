@@ -10,11 +10,11 @@ use crate::support;
 
 #[test]
 fn legacy_exfat_adapter_preserves_walks_parents_and_errors() {
-    let mut image = support::metadata_volume();
+    let image = support::metadata_volume();
     let location = 32 * 512 + 96;
     let set = support::file_set("sample.bin", 0x20, 5, 16, true);
-    image[location..location + set.len()].copy_from_slice(&set);
-    let source = support::Bytes(image);
+    image.write(location as u64, &set);
+    let source = image.read_only();
     let adapter = ExfatSalvage::probe(&source);
     let mut found: Vec<Candidate<EntrySetDetail>> = Vec::new();
     adapter

@@ -3,24 +3,32 @@ use crate::write_support;
 use fs_exfat::write::{Allocation, WriteVolume};
 use fs_exfat::Error;
 use std::sync::atomic::Ordering;
-use write_support::{format, Geometry, Layout, Memory};
+use write_support::{format, Disk, FileVolume, Geometry, Layout};
 
-fn mounted(layout: &Layout) -> (WriteVolume<Memory>, Memory, Geometry, Vec<u8>) {
-    let (image, geometry) = format(layout);
-    let device = Memory::new(image.clone());
+/// A mounted volume, its device, and a copy on disk of the volume as
+/// formatted.
+fn mounted(layout: &Layout) -> (WriteVolume<Disk>, Disk, Geometry, FileVolume) {
+    let (device, geometry) = format(layout);
+    let original = device.snapshot();
     let volume = WriteVolume::mount(device.clone()).unwrap();
-    (volume, device, geometry, image)
+    (volume, device, geometry, original)
 }
 
-fn flags(image: &[u8], sector: usize, backup: bool) -> u16 {
+fn flags(image: &FileVolume, sector: usize, backup: bool) -> u16 {
     let base = if backup { sector * 12 } else { 0 };
-    u16::from_le_bytes([image[base + 106], image[base + 107]])
+    u16::from_le_bytes(image.read(base as u64 + 106, 2).try_into().unwrap())
 }
 
-fn checksum_matches(image: &[u8], sector: usize) -> bool {
-    let region = &image[..sector * 12];
+fn checksum_matches(image: &FileVolume, sector: usize) -> bool {
+    let region = image.read(0, sector * 12);
     let stored = u32::from_le_bytes(region[sector * 11..sector * 11 + 4].try_into().unwrap());
-    fs_exfat::primitives::boot_checksum(region, sector) == stored
+    fs_exfat::primitives::boot_checksum(&region, sector) == stored
+}
+
+/// Every sector in which two volumes differ: none when they hold the same
+/// bytes.
+fn changed(image: &FileVolume, other: &FileVolume) -> Vec<u64> {
+    image.differences(other, 512)
 }
 
 #[test]
@@ -45,8 +53,8 @@ fn a_write_mount_marks_the_main_boot_region_dirty_until_a_clean_unmount() {
             "the backup boot region is left alone"
         );
         assert_eq!(
-            &image[sector * 12..sector * 24],
-            &original[sector * 12..sector * 24]
+            image.read((sector * 12) as u64, sector * 12),
+            original.read((sector * 12) as u64, sector * 12)
         );
         assert!(checksum_matches(&image, sector));
         volume.unmount().unwrap();
@@ -58,7 +66,8 @@ fn a_write_mount_marks_the_main_boot_region_dirty_until_a_clean_unmount() {
         );
         assert!(checksum_matches(&image, sector));
         assert_eq!(
-            image, original,
+            changed(&image, &original),
+            Vec::<u64>::new(),
             "a mount that changed nothing leaves the bytes as they were"
         );
     }
@@ -66,21 +75,21 @@ fn a_write_mount_marks_the_main_boot_region_dirty_until_a_clean_unmount() {
 
 #[test]
 fn dirty_media_failure_and_read_only_volumes_are_refused() {
-    let (mut image, geometry) = format(&Layout::default());
-    image[106] = 2;
-    let refused = WriteVolume::mount(Memory::new(image.clone()));
+    let (image, geometry) = format(&Layout::default());
+    image.write(106, &[2]);
+    let refused = WriteVolume::mount(image.copy());
     assert!(matches!(refused, Err(Error::Unsupported(reason)) if reason.contains("dirty")));
-    image[106] = 4;
-    let refused = WriteVolume::mount(Memory::new(image.clone()));
+    image.write(106, &[4]);
+    let refused = WriteVolume::mount(image.copy());
     assert!(matches!(refused, Err(Error::Unsupported(reason)) if reason.contains("media")));
-    image[106] = 0;
-    let mut device = Memory::new(image.clone());
+    image.write(106, &[0]);
+    let mut device = image.copy();
     device.writable = false;
     assert!(matches!(
         WriteVolume::mount(device.clone()),
         Err(Error::Device(fs_core::Error::ReadOnly))
     ));
-    assert_eq!(device.snapshot(), image);
+    assert_eq!(changed(&device, &image), Vec::<u64>::new());
     let _ = geometry;
 }
 
@@ -109,7 +118,7 @@ fn contiguous_allocations_are_no_fat_chain_and_free_back_to_the_original_bytes()
     volume.free(allocation).unwrap();
     assert_eq!(volume.free_clusters(), free);
     volume.unmount().unwrap();
-    assert_eq!(device.snapshot(), original);
+    assert_eq!(changed(&device, &original), Vec::<u64>::new());
 }
 
 #[test]
@@ -204,11 +213,11 @@ fn percent_in_use_is_kept_current_and_rounded_down() {
     let allocation = volume.allocate(target as u32).unwrap();
     let expected = ((used + target) * 100 / count) as u8;
     assert_eq!(volume.percent_in_use(), expected);
-    assert_eq!(device.snapshot()[112], expected);
+    assert_eq!(device.read(112, 1)[0], expected);
     assert_eq!(volume.reader().boot().percent_in_use, expected);
     volume.free(allocation).unwrap();
     volume.unmount().unwrap();
-    assert_eq!(device.snapshot()[112], (used * 100 / count) as u8);
+    assert_eq!(device.read(112, 1)[0], (used * 100 / count) as u8);
 }
 
 #[test]
@@ -250,11 +259,11 @@ fn a_two_fat_volume_keeps_its_second_fat_and_bitmap_in_step() {
 
 #[test]
 fn clusters_the_fat_marks_bad_are_never_allocated() {
-    let (mut image, geometry) = format(&Layout::default());
+    let (image, geometry) = format(&Layout::default());
     let bad = geometry.root + 3;
     let position = geometry.fat_offset * geometry.sector + bad as usize * 4;
-    image[position..position + 4].copy_from_slice(&0xffff_fff7u32.to_le_bytes());
-    let device = Memory::new(image);
+    image.write(position as u64, &0xffff_fff7u32.to_le_bytes());
+    let device = image;
     let mut volume = WriteVolume::mount(device.clone()).unwrap();
     let allocation = volume.allocate(5).unwrap();
     assert!(allocation.no_fat_chain());
@@ -268,8 +277,7 @@ fn clusters_the_fat_marks_bad_are_never_allocated() {
 
 #[test]
 fn a_write_that_fails_partway_leaves_the_volume_dirty_and_the_mount_closed() {
-    let (image, geometry) = format(&Layout::default());
-    let device = Memory::new(image);
+    let (device, geometry) = format(&Layout::default());
     let mut volume = WriteVolume::mount(device.clone()).unwrap();
     device.writes_left.store(0, Ordering::SeqCst);
     assert!(volume.allocate(4).is_err());
@@ -301,13 +309,12 @@ fn a_dropped_mount_is_unmounted_cleanly() {
     let (volume, device, geometry, original) = mounted(&Layout::default());
     drop(volume);
     assert_eq!(flags(&device.snapshot(), geometry.sector, false), 0);
-    assert_eq!(device.snapshot(), original);
+    assert_eq!(changed(&device, &original), Vec::<u64>::new());
 }
 
 #[test]
 fn a_mount_dropped_by_a_panic_is_left_dirty() {
-    let (image, geometry) = format(&Layout::default());
-    let device = Memory::new(image);
+    let (device, geometry) = format(&Layout::default());
     let held = device.clone();
     let result = std::panic::catch_unwind(move || {
         let mut volume = WriteVolume::mount(device).unwrap();
@@ -330,8 +337,8 @@ fn a_512_byte_sector_volume_mounts_for_writing_on_a_4096_byte_device() {
             cluster_shift,
             ..Layout::default()
         };
-        let (image, _) = format(&layout);
-        let device = Memory::new(image).with_block(4096);
+        let (device, _) = format(&layout);
+        let device = device.with_block(4096);
         let mut volume = WriteVolume::mount(device.clone()).unwrap();
         let pattern = |seed: u8, length: usize| -> Vec<u8> {
             (0..length)
@@ -356,7 +363,7 @@ fn a_512_byte_sector_volume_mounts_for_writing_on_a_4096_byte_device() {
         volume.set_label("BLOCKS").unwrap();
         volume.unmount().unwrap();
 
-        let reader = fs_exfat::volume::Volume::open(Memory::new(device.snapshot())).unwrap();
+        let reader = fs_exfat::volume::Volume::open(Disk::new(device.snapshot())).unwrap();
         assert_eq!(reader.boot().volume_flags & 2, 0, "unmounted clean");
         assert_eq!(reader.metadata().label.as_deref(), Some("BLOCKS"));
         let read = |path: &str| {
@@ -382,8 +389,7 @@ fn a_512_byte_sector_volume_mounts_for_writing_on_a_4096_byte_device() {
 /// changed; a reader never is.
 #[test]
 fn an_idle_mount_of_ours_is_marked_dirty_and_refuses_another() {
-    let (image, _) = format(&Layout::default());
-    let device = Memory::new(image);
+    let (device, _) = format(&Layout::default());
     let reader = fs_exfat::volume::Volume::open(device.clone()).unwrap();
     let idle = WriteVolume::mount(device.clone()).unwrap();
     let refused = WriteVolume::mount(device.clone()).err().expect("refused");

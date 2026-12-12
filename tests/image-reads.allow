@@ -28,4 +28,3 @@ tests/oracle/windows.rs	std::fs::read_to_string(directory().join(format!("window
 tests/scale_support/mod.rs	if std::fs::read_to_string(self.directory.join("attachment-state"))	1	Not a disk image: the one-word attachment-state file (attached or detached), read inside Drop to decide whether to print where an attached image was kept.
 tests/test_contract.rs	(name, std::fs::read_to_string(&path).unwrap())	1	Not a disk image: Rust test source, searched with patterns.
 tests/test_contract.rs	let main = std::fs::read_to_string(tests.join("main.rs")).unwrap();	1	Not a disk image: Rust module declarations checked for test registration.
-tests/cli_write.rs	assert_eq!(std::fs::read(stale).unwrap(), b"stale");	1	Not a disk image: the 5-byte stale staging file the test itself wrote, which the write must leave alone.
