@@ -33,10 +33,22 @@ python3 -c 'import yaml' 2>/dev/null ||
     fail "the python3 yaml module is required (pip install PyYAML)"
 
 # check WORKFLOW_DIR: exit 0 when every job in it reports its resources.
+#
+# The order is the rule, not only the presence: the sampler reads
+# scripts/job-memory.sh, so it comes after the checkout that provides it (a
+# sampler before one exits 127 and the job is measured by nothing), and the
+# report comes after the sampler, or the sampler is never stopped and the
+# reading is lost. The report's `if:` is what keeps it running in the job
+# worth measuring -- GitHub's default `success()` skips it after a failed step
+# -- so it names `cancelled()` (as every job here writes) or `always()`.
 check() {
     python3 - "$1" <<'PY'
 import glob, pathlib, sys, yaml
 bad=[]
+def checkouts(step):
+    return str(step.get('uses','')).startswith('actions/checkout')
+def dir_of(step):
+    return str((step.get('with') or {}).get('path',''))
 for path in sorted(glob.glob(sys.argv[1] + '/*.yml')):
     doc=yaml.safe_load(pathlib.Path(path).read_text())
     if not isinstance(doc, dict): continue
@@ -45,14 +57,31 @@ for path in sorted(glob.glob(sys.argv[1] + '/*.yml')):
             continue
         steps=job.get('steps') or []
         # The scripts come from the checkout: without one there is nothing to run.
-        if not any(str(step.get('uses','')).startswith('actions/checkout') for step in steps):
+        if not any(checkouts(step) for step in steps):
             continue
 
-        text=' '.join(str(step.get('run','')) + ' ' + str(step.get('name','')) for step in steps)
-        if 'job-memory.sh start' not in text:
+        runs=[str(step.get('run','')) for step in steps]
+        start=[i for i, r in enumerate(runs) if 'job-memory.sh start' in r]
+        report=[i for i, r in enumerate(runs) if 'report-peak-memory.sh' in r]
+        # The checkout of this repository, not the sibling's beside it.
+        own=[i for i, step in enumerate(steps) if checkouts(step) and dir_of(step) != 'rust-fs-core']
+        measured=[]
+        if not start:
             bad.append(f'{path} job {name}: no "Sample the memory the job holds" step')
-        if 'report-peak-memory.sh' not in text:
+        elif own and start[0] < max(own):
+            bad.append(f'{path} job {name}: job-memory.sh start comes before the checkout that provides it')
+        else:
+            measured.append(start[0])
+        if not report:
             bad.append(f'{path} job {name}: no "Report what the job held" step')
+        elif start and report[0] < start[0]:
+            bad.append(f'{path} job {name}: the report comes before the sampler it stops')
+        else:
+            kept=str(steps[report[0]].get('if',''))
+            if 'false' in kept:
+                bad.append(f'{path} job {name}: the report never runs (if: {kept})')
+            elif 'cancelled()' not in kept and 'always()' not in kept:
+                bad.append(f'{path} job {name}: the report is skipped in a failed job (if: {kept or "success()"})')
 if bad:
     print('\n'.join(bad), file=sys.stderr)
 sys.exit(bool(bad))
