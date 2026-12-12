@@ -239,19 +239,40 @@ fn seal(raw: &mut [u8]) {
     raw[2..4].copy_from_slice(&sum.to_le_bytes());
 }
 
+/// The root directory's clusters, read through the FAT, and the offset of the
+/// first. The root holds three system entries before any test file, so a set
+/// this many files deep crosses the first cluster and the search cannot stop
+/// there. The bytes are the run from the first cluster, and the FAT is asserted
+/// to keep that run contiguous rather than the search reading it clusterwise.
+fn root_directory(image: &FileVolume, geometry: &Geometry) -> (usize, Vec<u8>) {
+    let mut at = geometry.root;
+    let mut directory = Vec::new();
+    loop {
+        directory
+            .extend_from_slice(&image.read(geometry.cluster_offset(at) as u64, geometry.cluster));
+        let next = geometry.fat(image, 0, at);
+        if next >= 0xFFFF_FFF8 {
+            break;
+        }
+        assert_eq!(next, at + 1, "the root directory is not one contiguous run");
+        at = next;
+    }
+    (geometry.cluster_offset(geometry.root), directory)
+}
+
 /// Where the set named `name` (15 units or fewer) lies, and its bytes, in the
-/// root directory's first cluster.
+/// root directory.
 fn set_of(image: &FileVolume, geometry: &Geometry, name: &str) -> (usize, Vec<u8>) {
-    let root = geometry.cluster_offset(geometry.root);
-    let cluster = image.read(root as u64, geometry.cluster);
+    let (root, directory) = root_directory(image, geometry);
     let units: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
-    for at in (0..geometry.cluster).step_by(32) {
-        if cluster[at] == 0x85
-            && usize::from(cluster[at + 35]) * 2 == units.len()
-            && cluster[at + 66..at + 66 + units.len()] == units[..]
+    for at in (0..directory.len()).step_by(32) {
+        if directory[at] == 0x85
+            && directory.len() > at + 35
+            && usize::from(directory[at + 35]) * 2 == units.len()
+            && directory.get(at + 66..at + 66 + units.len()) == Some(&units[..])
         {
-            let length = (1 + usize::from(cluster[at + 1])) * 32;
-            return (root + at, cluster[at..at + length].to_vec());
+            let length = (1 + usize::from(directory[at + 1])) * 32;
+            return (root + at, directory[at..at + length].to_vec());
         }
     }
     panic!("no {name}");
