@@ -12,15 +12,32 @@
 # A job that calls another workflow has no steps of its own, and a gate job
 # that only picks a runner has no checkout either, so neither can run the
 # scripts -- both are measured once where the work actually runs.
-set -euo pipefail
+#
+# A GUARD THAT CANNOT FAIL IS NO GUARD. Each rule below runs first on a
+# mutated copy of the real ci.yml, which it must refuse -- a job with its
+# report step removed, with its report step unguarded, with the report before
+# the sampler that measures it, with the sampler before the checkout that
+# provides the script -- and then on the real workflows, which must pass. The
+# mutation is refused only when the rule it breaks is the one that catches it.
+set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 cd "$REPO"
 
-python3 - <<'PY'
+fails=0
+ok()   { echo "ok $*"; }
+fail() { echo "not ok $*" >&2; fails=$(( fails + 1 )); }
+
+command -v python3 >/dev/null 2>&1 || fail "python3 is required"
+python3 -c 'import yaml' 2>/dev/null ||
+    fail "the python3 yaml module is required (pip install PyYAML)"
+
+# check WORKFLOW_DIR: exit 0 when every job in it reports its resources.
+check() {
+    python3 - "$1" <<'PY'
 import glob, pathlib, sys, yaml
 bad=[]
-for path in sorted(glob.glob('.github/workflows/*.yml')):
+for path in sorted(glob.glob(sys.argv[1] + '/*.yml')):
     doc=yaml.safe_load(pathlib.Path(path).read_text())
     if not isinstance(doc, dict): continue
     for name, job in (doc.get('jobs') or {}).items():
@@ -40,4 +57,63 @@ if bad:
     print('\n'.join(bad), file=sys.stderr)
 sys.exit(bool(bad))
 PY
-echo "every-job-reports-its-resources: all checks passed"
+}
+
+# A sandbox tree per mutation, each holding a real ci.yml with one change.
+mkdir -p "$REPO/tmp"
+sandbox="$(mktemp -d "$REPO/tmp/every-job-reports-its-resources.XXXXXX")" || {
+    fail "no sandbox under $REPO/tmp"; exit 1; }
+trap 'rm -rf "$sandbox"' EXIT
+
+mutate() { # mutate NAME CHANGE: write ci.yml with one job's steps changed
+    mkdir -p "$sandbox/$1"
+    python3 - "$REPO/.github/workflows/ci.yml" "$sandbox/$1/ci.yml" "$2" <<'PY'
+import pathlib, sys, yaml
+source, target, change = sys.argv[1:4]
+doc = yaml.safe_load(pathlib.Path(source).read_text())
+job = doc['jobs']['changes']          # a job with a checkout and both steps
+steps = job['steps']
+def find(text):
+    return next(i for i, s in enumerate(steps) if text in str(s.get('run', '')))
+start = find('job-memory.sh start')
+report = find('report-peak-memory.sh')
+if change == 'no-report':
+    del steps[report]
+elif change == 'unguarded-report':
+    steps[report].pop('if', None)
+elif change == 'report-before-sampler':
+    steps.insert(0, steps.pop(report))
+elif change == 'sampler-before-checkout':
+    steps.insert(0, steps.pop(start))
+else:
+    raise SystemExit(f'unknown change {change}')
+pathlib.Path(target).write_text(yaml.safe_dump(doc, sort_keys=False))
+PY
+}
+
+# refused NAME CHANGE: the guard must refuse a workflow mutated that way.
+refused() {
+    mutate "$1" "$2" || { fail "could not write the $1 mutation"; return; }
+    if out="$(check "$sandbox/$1" 2>&1)"; then
+        fail "accepted a ci.yml with $3: $out"
+    else
+        ok "refused a ci.yml with $3: $(printf '%s' "$out" | head -n 1)"
+    fi
+}
+
+refused no-report no-report "no \"Report what the job held\" step"
+refused unguarded-report unguarded-report "a report step that a failed job skips"
+refused report-before-sampler report-before-sampler "its report before the sampler that measures it"
+refused sampler-before-checkout sampler-before-checkout "its sampler before the checkout that provides it"
+
+# The real workflows: every job that checks the repository out reports.
+if out="$(check .github/workflows 2>&1)"; then
+    ok "every job with a checkout samples and reports what it held"
+else
+    fail "$out"
+fi
+
+if [ "$fails" -eq 0 ]; then
+    echo "every-job-reports-its-resources.sh: all checks passed"
+fi
+exit $(( fails > 0 ))
