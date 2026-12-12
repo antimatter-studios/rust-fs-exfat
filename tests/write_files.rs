@@ -9,11 +9,10 @@ use fs_exfat::write::{NewEntry, WriteVolume};
 use fs_exfat::Error;
 use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
-use write_support::{format, Layout, Memory};
+use write_support::{format, Disk, FileVolume, Layout};
 
-fn mounted(layout: &Layout) -> (WriteVolume<Memory>, Memory) {
-    let (image, _) = format(layout);
-    let device = Memory::new(image);
+fn mounted(layout: &Layout) -> (WriteVolume<Disk>, Disk) {
+    let (device, _) = format(layout);
     (WriteVolume::mount(device.clone()).unwrap(), device)
 }
 
@@ -34,7 +33,7 @@ fn contents<Device: BlockRead>(volume: &Volume<Device>, path: &str) -> Vec<u8> {
 
 /// Every path and its bytes, or None for a directory, as the strict reader
 /// sees the volume after it has been unmounted and opened afresh.
-fn tree(image: Vec<u8>) -> BTreeMap<String, Option<Vec<u8>>> {
+fn tree(image: FileVolume) -> BTreeMap<String, Option<Vec<u8>>> {
     fn walk<Device: BlockRead>(
         volume: &Volume<Device>,
         prefix: &str,
@@ -51,7 +50,7 @@ fn tree(image: Vec<u8>) -> BTreeMap<String, Option<Vec<u8>>> {
             }
         }
     }
-    let volume = Volume::open(Memory::new(image)).unwrap();
+    let volume = Volume::open(Disk::new(image)).unwrap();
     let mut out = BTreeMap::new();
     walk(&volume, "", volume.root_directory().unwrap(), &mut out);
     out
@@ -348,8 +347,8 @@ fn a_random_mix_of_creates_and_writes_matches_a_model_after_remount() {
 }
 
 /// A mount with a file `/kept` and `left` clusters free.
-fn nearly_full(layout: &Layout, left: u64) -> (WriteVolume<Memory>, Memory) {
-    let device = Memory::new(format(layout).0);
+fn nearly_full(layout: &Layout, left: u64) -> (WriteVolume<Disk>, Disk) {
+    let (device, _) = format(layout);
     let mut volume = WriteVolume::mount(device.clone()).unwrap();
     volume.create("/kept").unwrap();
     volume.pwrite("/kept", 0, &[7; 5000]).unwrap();
@@ -362,7 +361,7 @@ fn nearly_full(layout: &Layout, left: u64) -> (WriteVolume<Memory>, Memory) {
 }
 
 /// What failed for want of room changed nothing: the mount goes on, and closes clean.
-fn goes_on(mut volume: WriteVolume<Memory>, device: &Memory, left: u64) {
+fn goes_on(mut volume: WriteVolume<Disk>, device: &Disk, left: u64) {
     assert_eq!(volume.free_clusters(), left);
     assert_eq!(contents(volume.reader(), "/kept"), [7; 5000]);
     volume.pwrite("/kept", 0, b"still").unwrap();
@@ -410,14 +409,14 @@ fn clusters_marked_bad_are_no_room_and_finding_so_changes_nothing() {
     let (volume, device) = nearly_full(&layout, 3);
     volume.unmount().unwrap();
     let (_, geometry) = format(&layout);
-    let mut image = device.snapshot();
+    let image = device.snapshot();
     for cluster in 2..geometry.cluster_count + 2 {
         if !geometry.allocated(&image, 0, cluster) {
             let at = geometry.fat_offset * geometry.sector + cluster as usize * 4;
-            image[at..at + 4].copy_from_slice(&0xffff_fff7u32.to_le_bytes());
+            image.write(at as u64, &0xffff_fff7u32.to_le_bytes());
         }
     }
-    let device = Memory::new(image);
+    let device = Disk::new(image);
     let mut volume = WriteVolume::mount(device.clone()).unwrap();
     let free = volume.free_clusters();
     for attempt in 0..4 {

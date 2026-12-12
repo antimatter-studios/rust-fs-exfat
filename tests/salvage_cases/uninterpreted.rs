@@ -6,8 +6,7 @@
 
 #![allow(deprecated)]
 
-use super::support::Bytes;
-use super::{named, position, scan, Failing};
+use super::{blank, disk, named, position, scan, Failing};
 use fs_core::BlockRead;
 use fs_exfat::fixtures::{
     bitmap_entry, entry_set, seal_entry_set, Builder, BITMAP_CLUSTER, CLUSTER, CLUSTER_COUNT,
@@ -132,7 +131,7 @@ fn a_clean_volume_lists_nothing() {
         ],
         &[entry_set("child.txt", false, 32, 100, true, true)],
     );
-    let source = Bytes(builder.image);
+    let source = disk(builder.image);
     let (_, candidates) = scan(&source);
     let (found, report) = listing(&source, &candidates);
     assert!(found.is_empty(), "{found:?}");
@@ -144,7 +143,8 @@ fn a_clean_volume_lists_nothing() {
         }
     );
 
-    let blank = Bytes(vec![0; 64 * 1024]);
+    // 64 KiB of zeros: no boot region, so no geometry.
+    let blank = blank(64 * 1024);
     let error = ExfatSalvage::probe(&blank)
         .uninterpreted_entries(&blank, &[], &mut Vec::new())
         .unwrap_err();
@@ -157,7 +157,7 @@ fn vendor_entries_in_a_valid_set_are_listed_with_their_set() {
         entry_set("vendor.bin", false, 30, 100, true, true),
         &[vendor_extension(), vendor_allocation()],
     );
-    let source = Bytes(volume(&[vendor], &[]).image);
+    let source = disk(volume(&[vendor], &[]).image);
     let (_, candidates) = scan(&source);
     let (found, report) = listing(&source, &candidates);
     let set = held(slot(ROOT_CLUSTER, ROOT_FIXED), 0x85, true, true);
@@ -208,7 +208,7 @@ fn unknown_primaries_and_unused_entries_name_their_directory() {
     // A deleted set of the same directory under an older name: its claim
     // starts where the live one does, so the directory is walked once.
     let renamed = entry_set("sub-old", true, SUB, CLUSTER as u64, true, false);
-    let source = Bytes(volume(&[renamed], &[benign, single(0x84), old]).image);
+    let source = disk(volume(&[renamed], &[benign, single(0x84), old]).image);
     let (_, candidates) = scan(&source);
     let (found, report) = listing(&source, &candidates);
     let sub = Parent::Candidate(slot(ROOT_CLUSTER, 1).offset);
@@ -287,7 +287,7 @@ fn an_unreadable_sector_is_reported_and_the_walk_resumes_after_it() {
     builder.put(ROOT_CLUSTER, 2 * SECTOR, &after);
     let bad = Extent::new(position(ROOT_CLUSTER) + SECTOR as u64, SECTOR as u64);
     let source = Failing {
-        inner: Bytes(builder.image),
+        inner: disk(builder.image),
         bad: vec![bad],
     };
     let (found, report) = listing(&source, &[]);
@@ -319,7 +319,7 @@ fn a_sink_can_stop_the_listing() {
         entry_set("vendor.bin", false, 30, 100, true, true),
         &[vendor_extension(), vendor_allocation()],
     );
-    let source = Bytes(volume(&[vendor], &[]).image);
+    let source = disk(volume(&[vendor], &[]).image);
     let mut found = Vec::new();
     let mut first = |entry: UninterpretedEntry| {
         found.push(entry);
@@ -339,7 +339,7 @@ fn listings_serialize_as_plain_data() {
         entry_set("vendor.bin", false, 30, 100, true, true),
         &[vendor_extension()],
     );
-    let source = Bytes(volume(&[vendor], &[]).image);
+    let source = disk(volume(&[vendor], &[]).image);
     let (found, report) = listing(&source, &[]);
     let json = serde_json::to_value(found[0]).unwrap();
     assert_eq!(json["kind"], "vendor-extension");
