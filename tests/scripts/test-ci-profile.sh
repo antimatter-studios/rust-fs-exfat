@@ -330,7 +330,8 @@ def is_resource_step(step):
     """The sampler and the report every job runs (every-job-reports-its-resources.sh
     guards them). They time and measure the job, so they are not part of what it checks."""
     run = str(step.get("run", ""))
-    return run.endswith("job-memory.sh start") or run.endswith("report-peak-memory.sh")
+    return (run.endswith("job-memory.sh start") or run.endswith("job-memory.sh report 4096")
+            or run.endswith("report-peak-memory.sh"))
 def without_draft_guard(condition):
     """The job's condition, less the draft switch in front of it. The switch
     decides whether a runner is allocated, not whether the job runs for a
