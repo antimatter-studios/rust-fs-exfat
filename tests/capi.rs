@@ -4,7 +4,8 @@ use crate::image_support;
 
 use image_support::Snapshot;
 
-use fs_core::{BlockDevice, BlockRead, FileDevice};
+use fs_core::test_support::ImageDevice;
+use fs_core::{BlockDevice, BlockRead};
 use fs_exfat::capi::*;
 use interface_support::base::Patch;
 use interface_support::FileVolume;
@@ -17,14 +18,14 @@ use std::sync::{Arc, Mutex};
 /// A volume on disk behind the C API's read callback.
 struct Source {
     volume: FileVolume,
-    device: Arc<FileDevice>,
+    device: Arc<ImageDevice>,
     calls: Mutex<Vec<(u64, usize)>>,
     fail: AtomicBool,
 }
 
 impl Source {
     fn new(volume: FileVolume) -> Self {
-        let device = volume.read_only();
+        let device = Arc::new(volume.read_only());
         Source {
             volume,
             device,
@@ -319,7 +320,7 @@ fn unknown_utc_offsets_remain_explicit_in_the_c_abi() {
 /// callbacks.
 struct Disk {
     volume: FileVolume,
-    device: Arc<FileDevice>,
+    device: Arc<ImageDevice>,
     fail_writes: AtomicBool,
     flushes: Mutex<u32>,
 }
@@ -395,7 +396,7 @@ fn the_formatter_writes_through_callbacks_and_reports_failures() {
     assert_eq!(std::mem::size_of::<FsExfatFormatOptions>(), 64);
     let volume = FileVolume::new("capi-format", 8 << 20);
     let disk = Disk {
-        device: volume.device(),
+        device: Arc::new(volume.device()),
         volume,
         fail_writes: AtomicBool::new(false),
         flushes: Mutex::new(0),

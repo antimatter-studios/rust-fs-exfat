@@ -50,7 +50,7 @@ const SET_BYTES: u64 = 256 * 32;
 impl Faulty {
     /// `volume`, with the sectors in `bad` failing.
     fn on_disk(volume: FileVolume, bad: Vec<u64>) -> Self {
-        let data: Arc<dyn BlockRead> = volume.read_only();
+        let data: Arc<dyn BlockRead> = Arc::new(volume.read_only());
         Self {
             data,
             size: volume.len(),

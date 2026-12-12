@@ -2,7 +2,7 @@
 //! report. These prove the formatter and the reader agree; the macOS oracle in
 //! `tests/oracle/mkfs.rs` is what proves they agree with anything else.
 
-use fs_core::test_support::FileVolume;
+use crate::support::FileVolume;
 use fs_core::{BlockDevice, BlockRead, FileDevice, OwnedSlice};
 use fs_exfat::boot::BootRegions;
 use fs_exfat::device::Reader;

@@ -179,7 +179,7 @@ impl conformance::SourceDriver for Exfat {
     }
 
     fn healthy(&self) -> Arc<dyn BlockRead> {
-        self.healthy.read_only()
+        Arc::new(self.healthy.read_only())
     }
 
     fn damaged(&self, healthy: &Arc<dyn BlockRead>) -> Vec<DamagedSource> {
@@ -200,7 +200,7 @@ impl shared::SourceDriver for Exfat {
     }
 
     fn healthy(&self) -> Arc<dyn BlockRead> {
-        self.healthy.read_only()
+        Arc::new(self.healthy.read_only())
     }
 
     fn damaged(&self, healthy: &Arc<dyn BlockRead>) -> Vec<shared::DamagedSource> {

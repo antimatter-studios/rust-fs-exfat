@@ -2,7 +2,8 @@
 mod scale;
 use crate::support;
 
-use fs_core::{BlockRead, FileDevice};
+use fs_core::test_support::ImageDevice;
+use fs_core::BlockRead;
 use fs_exfat::volume::Volume;
 use std::sync::{Arc, Mutex};
 use support::{edit8, file_set, fill, metadata_volume, put32, put64, seal_set, FileVolume, Patch};
@@ -74,7 +75,7 @@ fn valid_data_length_never_exposes_uninitialized_bytes() {
 }
 
 struct Observed {
-    data: Arc<FileDevice>,
+    data: Arc<ImageDevice>,
     reads: Arc<Mutex<Vec<u64>>>,
 }
 
@@ -94,7 +95,7 @@ fn invalid_tail_and_eof_reads_do_not_touch_the_device() {
     let reads = Arc::new(Mutex::new(Vec::new()));
     let data = image(true, 513);
     let volume = Volume::open(Observed {
-        data: data.read_only(),
+        data: Arc::new(data.read_only()),
         reads: reads.clone(),
     })
     .unwrap();

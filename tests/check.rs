@@ -16,7 +16,7 @@ use fs_exfat::volume::{ReadLimits, Volume};
 /// chunks of zeros are left unwritten.
 fn after_gap(volume: &FileVolume, gap: u64) -> FileVolume {
     let whole = support::blank("partitioned", gap + volume.len());
-    let chunk = fs_core::test_support::CHUNK as u64;
+    let chunk = support::CHUNK as u64;
     let mut offset = 0;
     while offset < volume.len() {
         let count = chunk.min(volume.len() - offset);

@@ -8,7 +8,118 @@
 //! a region in memory, or a volume on disk. The `put` and `seal` helpers take
 //! either, so a test edits a volume the same way it edits a structure.
 
-pub use fs_core::test_support::FileVolume;
+use fs_core::test_support::ImageDevice;
+use fs_core::{BlockDevice, BlockRead};
+use std::path::{Path, PathBuf};
+
+/// A volume on disk a test reads and patches a structure at a time.
+///
+/// `fs_core::test_support::FileVolume` owns the image and hands out a leased
+/// `ImageDevice`; it deliberately has no `read`/`write` of its own, because
+/// patching bytes is a test's business rather than a driver's. This type is
+/// that business: it keeps the image alive and opens one device per access, so
+/// every `put`, `seal` and `fill` helper works the same way as it does over a
+/// buffer.
+pub struct FileVolume(fs_core::test_support::FileVolume);
+
+/// The directory the volumes live under. The released API insists the root is
+/// a disk-backed filesystem, so it is the platform's temporary directory
+/// rather than a directory inside a tmpfs.
+pub fn scratch_root() -> PathBuf {
+    let root = std::env::temp_dir().join("rust-fs-exfat-test-images");
+    std::fs::create_dir_all(&root).expect("create the test image directory");
+    root
+}
+
+impl FileVolume {
+    /// A new image of `len` bytes, reading as zeros. `tag` names the volume
+    /// in a failure message.
+    pub fn new(tag: &str, len: u64) -> Self {
+        Self::in_dir(&scratch_root(), tag, len)
+    }
+
+    pub fn in_dir(root: &Path, tag: &str, len: u64) -> Self {
+        Self(
+            fs_core::test_support::FileVolume::new_sparse(root, len)
+                .unwrap_or_else(|error| panic!("{tag}: cannot create the image: {error}")),
+        )
+    }
+
+    pub fn path(&self) -> &Path {
+        self.0.path()
+    }
+
+    pub fn len(&self) -> u64 {
+        std::fs::metadata(self.path()).expect("read the image's length").len()
+    }
+
+    /// A read-only device over the image.
+    pub fn read_only(&self) -> ImageDevice {
+        self.0.open_read().expect("open the image for reading")
+    }
+
+    /// A writable device over the image.
+    pub fn device(&self) -> ImageDevice {
+        self.0.open_device().expect("open the image for writing")
+    }
+
+    /// The `length` bytes at `offset`.
+    pub fn read(&self, offset: u64, length: usize) -> Vec<u8> {
+        let mut bytes = vec![0; length];
+        self.read_only()
+            .read_at(offset, &mut bytes)
+            .unwrap_or_else(|error| panic!("read {length} bytes at {offset}: {error}"));
+        bytes
+    }
+
+    /// Replace the bytes at `offset` with `bytes`.
+    pub fn write(&self, offset: u64, bytes: &[u8]) {
+        self.device()
+            .write_at(offset, bytes)
+            .unwrap_or_else(|error| panic!("write {} bytes at {offset}: {error}", bytes.len()));
+    }
+
+    /// The volume as it is now, copied on disk.
+    pub fn snapshot(&self) -> Self {
+        Self(
+            fs_core::test_support::FileVolume::snapshot_from(&scratch_root(), self.path())
+                .expect("snapshot the image"),
+        )
+    }
+
+    /// The offsets of the `unit`-byte regions that differ, an empty list when
+    /// the two volumes hold the same bytes.
+    pub fn differences(&self, other: &Self, unit: usize) -> Vec<u64> {
+        let (left, right) = (self.read_only(), other.read_only());
+        let (left_len, right_len) = (left.size_bytes(), right.size_bytes());
+        let size = left_len.min(right_len);
+        let (mut a, mut b) = (vec![0; unit], vec![0; unit]);
+        let mut at = 0;
+        let mut differing = Vec::new();
+        while at < size {
+            let length = (size - at).min(unit as u64) as usize;
+            left.read_at(at, &mut a[..length]).expect("read the image");
+            right.read_at(at, &mut b[..length]).expect("read the image");
+            if a[..length] != b[..length] {
+                differing.push(at);
+            }
+            at += length as u64;
+        }
+        if left_len != right_len {
+            differing.push(size);
+        }
+        differing
+    }
+
+    /// Whether the two volumes hold the same bytes.
+    pub fn same_as(&self, other: &Self) -> bool {
+        self.differences(other, 512).is_empty()
+    }
+}
+
+/// The largest transfer a test compares at a time: the chunk the released
+/// helpers read, and a mebibyte stays under it.
+pub const CHUNK: usize = 64 * 1024;
 
 /// The two volume sizes [`volume`] builds.
 pub const VOLUME_BYTES: u64 = 2 * 1024 * 1024;

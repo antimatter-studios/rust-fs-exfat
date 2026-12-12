@@ -367,7 +367,7 @@ pub fn image(data: &[u8]) -> bool {
     let device = image.read_only();
     // The deviation report runs on every patch, accepted or not, and only ever
     // points inside the volume.
-    let deviations = spec_deviations(device.clone());
+    let deviations = spec_deviations(&device);
     for deviation in &deviations.found {
         assert_eq!(deviation.section, deviation.rule.section());
         assert!(

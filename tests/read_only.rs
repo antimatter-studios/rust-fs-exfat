@@ -113,7 +113,7 @@ fn placed(image: &support::FileVolume, offset: usize, sector: usize) -> support:
     volume.write(0, &vec![0xa5; offset]);
     let end = offset + image.len() as usize;
     volume.write(end as u64, &vec![0xa5; length - end]);
-    let chunk = fs_core::test_support::CHUNK as u64;
+    let chunk = support::CHUNK as u64;
     let mut at = 0;
     while at < image.len() {
         let count = chunk.min(image.len() - at);

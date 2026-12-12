@@ -11,8 +11,9 @@
 //! reads the structures it checks, a region at a time, and a snapshot is a
 //! copy on disk. No test holds a whole image in memory.
 
-pub use fs_core::test_support::FileVolume;
-use fs_core::{BlockDevice, BlockRead, FileDevice};
+pub use crate::support::FileVolume;
+use fs_core::test_support::ImageDevice;
+use fs_core::{BlockDevice, BlockRead};
 use std::ops::Deref;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -23,7 +24,7 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct Disk {
     volume: Arc<FileVolume>,
-    device: Arc<FileDevice>,
+    device: Arc<ImageDevice>,
     /// Writes left before every later write fails; `u64::MAX` never fails.
     pub writes_left: Arc<AtomicU64>,
     pub writable: bool,
@@ -36,10 +37,9 @@ pub struct Disk {
 
 impl Disk {
     pub fn new(volume: FileVolume) -> Self {
-        let device = volume.device();
         Self {
+            device: Arc::new(volume.device()),
             volume: Arc::new(volume),
-            device,
             writes_left: Arc::new(AtomicU64::new(u64::MAX)),
             writable: true,
             block: 512,

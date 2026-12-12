@@ -37,6 +37,10 @@
 //! # }
 //! ```
 
+#[cfg(test)]
+#[path = "../tests/support/mod.rs"]
+mod support;
+
 pub mod boot;
 #[allow(unsafe_code)]
 pub mod capi;
