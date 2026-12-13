@@ -15,6 +15,9 @@
 #[path = "../../tests/support/mod.rs"]
 pub mod support;
 
+#[path = "../../tests/write_support/mod.rs"]
+pub mod write_support;
+
 mod recovery;
 mod writer;
 // Each cargo-fuzz binary uses one target of the module, and the gate all of them.
