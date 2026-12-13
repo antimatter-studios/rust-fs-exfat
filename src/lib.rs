@@ -41,6 +41,10 @@
 #[path = "../tests/support/mod.rs"]
 mod support;
 
+#[cfg(test)]
+#[path = "../tests/write_support/mod.rs"]
+mod write_support;
+
 pub mod boot;
 #[allow(unsafe_code)]
 pub mod capi;

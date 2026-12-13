@@ -12,9 +12,6 @@
 #[path = "../fuzz/shared/mod.rs"]
 mod shared;
 
-// The write support module names the volume type through the crate root.
-use shared::support;
-
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;

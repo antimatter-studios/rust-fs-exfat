@@ -238,13 +238,9 @@ impl<Device: BlockDevice> WriteVolume<Device> {
 }
 
 #[cfg(test)]
-#[path = "../tests/write_support/mod.rs"]
-mod test_support;
-
-#[cfg(test)]
 #[test]
 fn damaged_claims_take_one_bit_per_heap_cluster_each() {
-    use test_support::{format, Disk, Layout};
+    use crate::write_support::{format, Disk, Layout};
 
     let (device, geometry) = format(&Layout::default());
     let mut volume = WriteVolume::mount(device.clone()).unwrap();

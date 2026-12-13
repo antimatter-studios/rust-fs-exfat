@@ -8,9 +8,7 @@ use fs_exfat::{Error, Result};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-#[path = "../../tests/write_support/mod.rs"]
-mod support;
-use support::{format, Disk, Geometry, Layout};
+use super::write_support::{format, Disk, Geometry, Layout};
 
 pub const WRITE_STEPS: usize = 32;
 pub const WRITE_INPUT_BYTES: usize = 4 + WRITE_STEPS * 9;

@@ -11,7 +11,10 @@
 //! reads the structures it checks, a region at a time, and a snapshot is a
 //! copy on disk. No test holds a whole image in memory.
 
-pub use crate::support::FileVolume;
+// The volume wrapper is a sibling module, whether this file is included at the
+// test crate's root (`crate::support`) or under the fuzz targets' `shared`
+// module (`crate::shared::support`), so name it through `super`.
+pub use super::support::FileVolume;
 use fs_core::test_support::ImageDevice;
 use fs_core::{BlockDevice, BlockRead};
 use std::ops::Deref;
