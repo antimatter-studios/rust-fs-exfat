@@ -50,7 +50,15 @@ fn run(image: &Path, arguments: &[&str], input: &[u8]) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(input).unwrap();
+    // The child may refuse and exit before it reads its input, which closes the
+    // pipe; its verdict is what the test asserts, so that is not a failure.
+    if let Err(error) = child.stdin.take().unwrap().write_all(input) {
+        assert_eq!(
+            error.kind(),
+            std::io::ErrorKind::BrokenPipe,
+            "write the CLI's stdin: {error}"
+        );
+    }
     child.wait_with_output().unwrap()
 }
 
