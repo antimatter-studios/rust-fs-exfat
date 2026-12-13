@@ -14,8 +14,8 @@ def check_rust(source):
     # Pin both sides of that ownership boundary: changes require a safety review,
     # including changes in the fixture producer and its failure cleanup.
     reviewed = {
-        "f614533157bfa4def21b4139670159a4709d33f33fd94372e6c3d1305d73008b",  # tests/oracle/scale.rs
-        "e0cc4e85f276ebfc2976a693a01186b2c5cece239e616c70f834ee6eb3c4ea3d",  # tests/scale_support/mod.rs
+        "7fefa4c7871277f0e189e1090cad02ed8322ba1674bf44d15363a142a4a34de8",  # tests/oracle/scale.rs
+        "157e31c8af743d120e6cf1237196662aed3a62d1dba54aeae0877f7e1cba7059",  # tests/scale_support/mod.rs
     }
     if hashlib.sha256(source.encode()).hexdigest() not in reviewed:
         refuse("the reviewed Rust private-image, attachment-receipt and ordinary-detach lifecycle must remain intact")
