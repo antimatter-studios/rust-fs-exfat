@@ -43,8 +43,8 @@ use std::sync::{Arc, Mutex};
 type Writer = WriteVolume<fs_core::OwnedRwSlice>;
 type Change = fn(&mut Writer) -> fs_exfat::Result<()>;
 
-/// A memory device that accepts a fixed number of sectors and then refuses
-/// every later write, as if power were lost there.
+/// A device over the file-backed [`Image`] that accepts a fixed number of
+/// sectors and then refuses every later write, as if power were lost there.
 #[derive(Clone)]
 pub struct CutDevice {
     bytes: Arc<Mutex<Image>>,
@@ -362,7 +362,9 @@ pub fn replay(base: &Image, sector: u64, plan: &Plan, cut: u64) -> Cut {
     }
 }
 
-/// A file-backed image with copy-on-write sectors for each crash cut.
+/// A file-backed image with copy-on-write sectors for each crash cut. The
+/// image stays on disk; only the sectors a replay writes are held, so a cut
+/// costs what the script writes (a few clusters per step), never the image.
 #[derive(Clone)]
 pub struct Image {
     base: Arc<image_support::Image>,

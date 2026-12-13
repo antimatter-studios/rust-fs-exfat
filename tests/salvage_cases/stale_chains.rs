@@ -5,8 +5,7 @@
 
 #![allow(deprecated)]
 
-use super::support::Bytes;
-use super::{fat_word, position, Failing};
+use super::{blank, disk, fat_word, position, Failing};
 use fs_core::BlockRead;
 use fs_exfat::fixtures::{
     bitmap_entry, entry_set, noise, Builder, BITMAP_CLUSTER, CLUSTER, CLUSTER_COUNT, ROOT_CLUSTER,
@@ -100,7 +99,7 @@ fn free_clusters_with_zero_entries_are_not_listed() {
     builder.allocate(30);
     builder.allocate(31);
     stale(&mut builder, &[(30, 0x1234), (31, 7)]);
-    let (chains, report) = listing(&Bytes(builder.image));
+    let (chains, report) = listing(&disk(builder.image));
     assert!(chains.is_empty());
     assert_eq!(report, StaleChainReport::default());
 }
@@ -115,8 +114,7 @@ fn a_freed_chain_is_listed_to_its_end_marker() {
     for cluster in [20, 21, 22, 30, 35] {
         builder.put(cluster, 0, &noise(cluster, CLUSTER));
     }
-    let image = builder.image.clone();
-    let source = Bytes(builder.image);
+    let source = disk(builder.image);
     let (chains, _) = listing(&source);
     assert_eq!(chains.len(), 2);
     assert_eq!(links(&chains[0]), [(20, 21), (21, 22), (22, FAT_END)]);
@@ -135,8 +133,7 @@ fn a_freed_chain_is_listed_to_its_end_marker() {
     adapter
         .read_extent(&source, chains[1].extents[1], 0, &mut bytes)
         .unwrap();
-    let start = position(35) as usize;
-    assert_eq!(bytes, image[start..start + CLUSTER]);
+    assert_eq!(bytes, source.read(position(35), CLUSTER));
 }
 
 #[test]
@@ -154,7 +151,7 @@ fn breaks_end_at_free_bad_and_out_of_heap_targets() {
             (80, 0xFFFF_FFF8),
         ],
     );
-    let (chains, _) = listing(&Bytes(builder.image));
+    let (chains, _) = listing(&disk(builder.image));
     let found: Vec<_> = chains
         .iter()
         .map(|chain| (links(chain), chain.end))
@@ -203,7 +200,7 @@ fn joins_end_at_live_clusters_and_earlier_chains_and_loops_are_listed_once() {
             (122, 120),
         ],
     );
-    let (chains, _) = listing(&Bytes(builder.image));
+    let (chains, _) = listing(&disk(builder.image));
     let found: Vec<_> = chains
         .iter()
         .map(|chain| (links(chain), chain.end))
@@ -247,7 +244,7 @@ fn unreadable_or_missing_records_are_counted_not_guessed() {
     );
     let fat_sector = Extent::new(fat_word(128).offset, SECTOR as u64);
     let source = Failing {
-        inner: Bytes(builder.image.clone()),
+        inner: disk(builder.image.clone()),
         bad: vec![fat_sector],
     };
     let (chains, report) = listing(&source);
@@ -260,7 +257,7 @@ fn unreadable_or_missing_records_are_counted_not_guessed() {
 
     let bitmap = Extent::new(position(BITMAP_CLUSTER), BITMAP_BYTES);
     let source = Failing {
-        inner: Bytes(builder.image.clone()),
+        inner: disk(builder.image.clone()),
         bad: vec![bitmap],
     };
     let (chains, report) = listing(&source);
@@ -271,17 +268,17 @@ fn unreadable_or_missing_records_are_counted_not_guessed() {
     // No in-use bitmap entry: nothing can be classified, and the report says so.
     let mut unlisted = builder.image.clone();
     unlisted[position(ROOT_CLUSTER) as usize] &= 0x7f;
-    let (chains, report) = listing(&Bytes(unlisted));
+    let (chains, report) = listing(&disk(unlisted));
     assert!(chains.is_empty());
     assert_eq!(report.unclassified, u64::from(CLUSTER_COUNT));
 
-    let blank = Bytes(vec![0; builder.image.len()]);
+    let blank = blank(builder.image.len() as u64);
     let error = ExfatSalvage::probe(&blank)
         .stale_chains(&blank, &mut Vec::new())
         .unwrap_err();
     assert!(matches!(error, SalvageError::NoGeometry));
 
-    let source = Bytes(builder.image);
+    let source = disk(builder.image);
     let mut first = Vec::new();
     let report = ExfatSalvage::probe(&source)
         .stale_chains(&source, &mut |chain: StaleChain| {
@@ -316,7 +313,7 @@ fn the_active_fat_and_its_bitmap_are_used_and_listings_serialize() {
     }
     let bits = position(5) as usize;
     builder.image[bits] = 0b0000_1011; // Clusters 2, 3 and 5.
-    let source = Bytes(builder.image);
+    let source = disk(builder.image);
     let mut boot = ExfatSalvage::probe(&source).boot().unwrap().clone();
     boot.number_of_fats = 2;
     boot.fat_length = 4;

@@ -1,19 +1,30 @@
 #![allow(dead_code)]
 
-//! A writable in-memory device and a spec-built empty volume for the write
+//! A writable device on disk and a spec-built empty volume for the write
 //! tests. The volume is laid out from the specification (Sections 2 to 7):
 //! boot regions, one or two FATs, Allocation Bitmaps, a compressed Up-case
 //! Table and a root directory. It is self-built, so it proves only that the
 //! writer agrees with this crate's reader; `tests/oracle/write.rs` checks the
 //! writer on volumes macOS formatted.
+//!
+//! Every volume is a sparse file (`fs_core::test_support::FileVolume`): a test
+//! reads the structures it checks, a region at a time, and a snapshot is a
+//! copy on disk. No test holds a whole image in memory.
 
+pub use crate::support::FileVolume;
+use fs_core::test_support::ImageDevice;
 use fs_core::{BlockDevice, BlockRead};
+use std::ops::Deref;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
+/// A volume on disk as a writable device, with the faults and limits the
+/// write tests inject. Clones share the volume, the fault budget and the read
+/// counts.
 #[derive(Clone)]
-pub struct Memory {
-    pub bytes: Arc<Mutex<Vec<u8>>>,
+pub struct Disk {
+    volume: Arc<FileVolume>,
+    device: Arc<ImageDevice>,
     /// Writes left before every later write fails; `u64::MAX` never fails.
     pub writes_left: Arc<AtomicU64>,
     pub writable: bool,
@@ -24,15 +35,21 @@ pub struct Memory {
     pub reads: Arc<(AtomicU64, AtomicU64)>,
 }
 
-impl Memory {
-    pub fn new(bytes: Vec<u8>) -> Self {
+impl Disk {
+    pub fn new(volume: FileVolume) -> Self {
         Self {
-            bytes: Arc::new(Mutex::new(bytes)),
+            device: Arc::new(volume.device()),
+            volume: Arc::new(volume),
             writes_left: Arc::new(AtomicU64::new(u64::MAX)),
             writable: true,
             block: 512,
             reads: Arc::new((AtomicU64::new(0), AtomicU64::new(0))),
         }
+    }
+
+    /// A blank volume of `length` bytes, reading as zeros.
+    pub fn blank(tag: &str, length: u64) -> Self {
+        Self::new(FileVolume::new(tag, length))
     }
 
     /// Read calls and bytes so far.
@@ -56,26 +73,44 @@ impl Memory {
         Ok(())
     }
 
-    pub fn snapshot(&self) -> Vec<u8> {
-        self.bytes.lock().unwrap().clone()
+    /// The volume as it is now, copied on disk.
+    pub fn snapshot(&self) -> FileVolume {
+        self.volume.snapshot()
+    }
+
+    /// A device of its own over a copy of the volume as it is now, with no
+    /// faults and no reads counted.
+    pub fn copy(&self) -> Disk {
+        Disk::new(self.snapshot())
     }
 }
 
-impl BlockRead for Memory {
+/// The volume itself: read a structure with `read`, plant bytes with `write`,
+/// compare with `same_as` or `differences`.
+impl Deref for Disk {
+    type Target = FileVolume;
+    fn deref(&self) -> &FileVolume {
+        &self.volume
+    }
+}
+
+impl BlockRead for Disk {
     fn read_at(&self, offset: u64, output: &mut [u8]) -> fs_core::Result<()> {
         assert_eq!(offset % 512, 0, "reads are whole sectors");
         assert_eq!(output.len() % 512, 0, "reads are whole sectors");
         self.aligned(offset, output.len())?;
-        let bytes = self.bytes.lock().unwrap();
-        let start = offset as usize;
-        let source = bytes
-            .get(start..start + output.len())
-            .ok_or(fs_core::Error::OutOfBounds {
+        let size = self.volume.len();
+        if offset
+            .checked_add(output.len() as u64)
+            .is_none_or(|end| end > size)
+        {
+            return Err(fs_core::Error::OutOfBounds {
                 offset,
                 len: output.len() as u64,
-                size: bytes.len() as u64,
-            })?;
-        output.copy_from_slice(source);
+                size,
+            });
+        }
+        self.device.read_at(offset, output)?;
         self.reads.0.fetch_add(1, Ordering::SeqCst);
         self.reads
             .1
@@ -84,11 +119,11 @@ impl BlockRead for Memory {
     }
 
     fn size_bytes(&self) -> u64 {
-        self.bytes.lock().unwrap().len() as u64
+        self.volume.len()
     }
 }
 
-impl BlockDevice for Memory {
+impl BlockDevice for Disk {
     fn write_at(&self, offset: u64, data: &[u8]) -> fs_core::Result<()> {
         if !self.writable {
             return Err(fs_core::Error::ReadOnly);
@@ -103,17 +138,17 @@ impl BlockDevice for Memory {
         }
         assert_eq!(offset % 512, 0, "writes are whole sectors");
         assert_eq!(data.len() % 512, 0, "writes are whole sectors");
-        let mut bytes = self.bytes.lock().unwrap();
-        let start = offset as usize;
-        bytes
-            .get_mut(start..start + data.len())
-            .ok_or(fs_core::Error::OutOfBounds {
+        if offset
+            .checked_add(data.len() as u64)
+            .is_none_or(|end| end > self.volume.len())
+        {
+            return Err(fs_core::Error::OutOfBounds {
                 offset,
                 len: data.len() as u64,
                 size: 0,
-            })?
-            .copy_from_slice(data);
-        Ok(())
+            });
+        }
+        self.device.write_at(offset, data)
     }
 
     fn is_writable(&self) -> bool {
@@ -157,25 +192,26 @@ impl Geometry {
         self.heap_offset * self.sector + (cluster as usize - 2) * self.cluster
     }
 
-    pub fn fat(&self, image: &[u8], copy: usize, cluster: u32) -> u32 {
+    pub fn fat(&self, image: &FileVolume, copy: usize, cluster: u32) -> u32 {
         let position =
             (self.fat_offset + copy * self.fat_length) * self.sector + cluster as usize * 4;
-        u32::from_le_bytes(image[position..position + 4].try_into().unwrap())
+        u32::from_le_bytes(image.read(position as u64, 4).try_into().unwrap())
     }
 
-    pub fn allocated(&self, image: &[u8], copy: usize, cluster: u32) -> bool {
+    pub fn allocated(&self, image: &FileVolume, copy: usize, cluster: u32) -> bool {
         let index = (cluster - 2) as usize;
-        image[self.cluster_offset(self.bitmaps[copy]) + index / 8] & (1 << (index % 8)) != 0
+        let position = self.cluster_offset(self.bitmaps[copy]) + index / 8;
+        image.read(position as u64, 1)[0] & (1 << (index % 8)) != 0
     }
 
-    pub fn fat_bytes<'a>(&self, image: &'a [u8], copy: usize) -> &'a [u8] {
+    pub fn fat_bytes(&self, image: &FileVolume, copy: usize) -> Vec<u8> {
         let start = (self.fat_offset + copy * self.fat_length) * self.sector;
-        &image[start..start + (self.cluster_count as usize + 2) * 4]
+        image.read(start as u64, (self.cluster_count as usize + 2) * 4)
     }
 
-    pub fn bitmap_bytes<'a>(&self, image: &'a [u8], copy: usize) -> &'a [u8] {
+    pub fn bitmap_bytes(&self, image: &FileVolume, copy: usize) -> Vec<u8> {
         let start = self.cluster_offset(self.bitmaps[copy]);
-        &image[start..start + (self.cluster_count as usize).div_ceil(8)]
+        image.read(start as u64, (self.cluster_count as usize).div_ceil(8))
     }
 }
 
@@ -218,23 +254,10 @@ pub fn seal_boot(region: &mut [u8], sector: usize) {
     }
 }
 
-/// An empty volume with the label "WRITER".
-pub fn format(layout: &Layout) -> (Vec<u8>, Geometry) {
-    format_with_length(layout, |_| layout.bytes as usize)
-}
-
-/// The same volume's metadata prefix. All remaining bytes are zero.
-pub fn format_prefix(layout: &Layout) -> Vec<u8> {
-    format_with_length(layout, |geometry| {
-        geometry.cluster_offset(geometry.root) + (geometry.bitmaps.len() + 2) * 32
-    })
-    .0
-}
-
-fn format_with_length(
-    layout: &Layout,
-    image_length: impl FnOnce(&Geometry) -> usize,
-) -> (Vec<u8>, Geometry) {
+/// An empty volume with the label "WRITER", on disk. Each structure is built
+/// in memory on its own, a boot region, a FAT, a bitmap or the root
+/// directory's first cluster, and written to the volume's file.
+pub fn format(layout: &Layout) -> (Disk, Geometry) {
     let sector = 1usize << layout.sector_shift;
     let cluster = sector << layout.cluster_shift;
     let sectors = layout.bytes as usize / sector;
@@ -271,8 +294,10 @@ fn format_with_length(
         upcase,
         root,
     };
-    let mut image = vec![0u8; image_length(&geometry)];
-    let boot = &mut image[..sector];
+    let volume = FileVolume::new("writer", layout.bytes);
+
+    let mut region = vec![0u8; sector * 12];
+    let boot = &mut region[..sector];
     boot[..3].copy_from_slice(&[0xeb, 0x76, 0x90]);
     boot[3..11].copy_from_slice(b"EXFAT   ");
     put64(boot, 72, sectors as u64);
@@ -289,63 +314,77 @@ fn format_with_length(
     boot[111] = 0x80;
     put16(boot, 510, 0xaa55);
     for index in 1..=8 {
-        put32(&mut image, (index + 1) * sector - 4, 0xaa55_0000);
+        put32(&mut region, (index + 1) * sector - 4, 0xaa55_0000);
     }
-    seal_boot(&mut image[..sector * 12], sector);
-    image.copy_within(..sector * 12, sector * 12);
+    seal_boot(&mut region, sector);
+    volume.write(0, &region);
+    volume.write((sector * 12) as u64, &region);
+    drop(region);
+
     let mut system = Vec::new();
     for first in &bitmaps {
         system.push((*first, bitmap_clusters));
     }
     system.push((upcase, 1));
     system.push((root, 1));
-    for copy in 0..usize::from(layout.fats) {
-        let base = (fat_offset + copy * fat_length) * sector;
-        put32(&mut image, base, 0xffff_fff8);
-        put32(&mut image, base + 4, 0xffff_ffff);
-        for (first, count) in &system {
-            for cluster in *first..first + count {
-                let value = if cluster + 1 == first + count {
-                    0xffff_ffff
-                } else {
-                    cluster + 1
-                };
-                put32(&mut image, base + cluster as usize * 4, value);
-            }
+    // The FAT's used words: the two reserved entries and every system
+    // structure's chain, which ends at the root directory's cluster.
+    let mut fat = vec![0u8; (root as usize + 1) * 4];
+    put32(&mut fat, 0, 0xffff_fff8);
+    put32(&mut fat, 4, 0xffff_ffff);
+    for (first, count) in &system {
+        for cluster in *first..first + count {
+            let value = if cluster + 1 == first + count {
+                0xffff_ffff
+            } else {
+                cluster + 1
+            };
+            put32(&mut fat, cluster as usize * 4, value);
         }
     }
     for copy in 0..usize::from(layout.fats) {
-        for (first, count) in &system {
-            for cluster in *first..first + count {
-                let index = (cluster - 2) as usize;
-                image[geometry.cluster_offset(bitmaps[copy]) + index / 8] |= 1 << (index % 8);
-            }
+        volume.write(((fat_offset + copy * fat_length) * sector) as u64, &fat);
+    }
+    drop(fat);
+
+    // The bitmap's used bits: the system structures, which are the first
+    // clusters of the heap.
+    let mut bitmap = vec![0u8; (root as usize - 2) / 8 + 1];
+    for (first, count) in &system {
+        for cluster in *first..first + count {
+            let index = (cluster - 2) as usize;
+            bitmap[index / 8] |= 1 << (index % 8);
         }
     }
+    for first in &bitmaps {
+        volume.write(geometry.cluster_offset(*first) as u64, &bitmap);
+    }
+
     let table = upcase_table();
-    let at = geometry.cluster_offset(upcase);
-    image[at..at + table.len()].copy_from_slice(&table);
-    let mut position = geometry.cluster_offset(root);
-    image[position] = 0x83;
-    image[position + 1] = 6;
+    volume.write(geometry.cluster_offset(upcase) as u64, &table);
+
+    let mut directory = vec![0u8; 32 * (2 + bitmaps.len())];
+    directory[0] = 0x83;
+    directory[1] = 6;
     for (index, unit) in "WRITER".encode_utf16().enumerate() {
-        put16(&mut image, position + 2 + index * 2, unit);
+        put16(&mut directory, 2 + index * 2, unit);
     }
-    position += 32;
+    let mut position = 32;
     for (copy, first) in bitmaps.iter().enumerate() {
-        image[position] = 0x81;
-        image[position + 1] = copy as u8;
-        put32(&mut image, position + 20, *first);
+        directory[position] = 0x81;
+        directory[position + 1] = copy as u8;
+        put32(&mut directory, position + 20, *first);
         put64(
-            &mut image,
+            &mut directory,
             position + 24,
             (cluster_count as u64).div_ceil(8),
         );
         position += 32;
     }
-    image[position] = 0x82;
-    put32(&mut image, position + 4, checksum32(&table));
-    put32(&mut image, position + 20, upcase);
-    put64(&mut image, position + 24, table.len() as u64);
-    (image, geometry)
+    directory[position] = 0x82;
+    put32(&mut directory, position + 4, checksum32(&table));
+    put32(&mut directory, position + 20, upcase);
+    put64(&mut directory, position + 24, table.len() as u64);
+    volume.write(geometry.cluster_offset(root) as u64, &directory);
+    (Disk::new(volume), geometry)
 }

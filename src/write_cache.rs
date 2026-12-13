@@ -340,6 +340,7 @@ impl<Device: BlockDevice> BlockRead for CacheView<Device> {
 mod tests {
     use super::*;
 
+    // Toy: an 8 KiB device that records the cache's writes, not a volume.
     struct Memory {
         bytes: Mutex<Vec<u8>>,
         writes: Mutex<Vec<(u64, usize)>>,

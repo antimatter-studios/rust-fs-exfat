@@ -1,5 +1,8 @@
 use fs_exfat::primitives::{find_sets, Limits, ENTRY_SIZE};
 
+#[cfg(feature = "test-support")]
+use crate::support;
+
 #[path = "primitive_cases/audit_layering.rs"]
 mod audit_layering;
 

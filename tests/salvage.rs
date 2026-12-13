@@ -17,7 +17,7 @@ use fs_exfat::salvage::{
     SalvageAdapter, SalvageError, Severity, WalkEnd,
 };
 use std::io;
-use std::ops::ControlFlow;
+use std::ops::{ControlFlow, Deref};
 
 use crate::{memory_support, support};
 
@@ -43,7 +43,53 @@ mod fragmented;
 #[path = "salvage_cases/plans.rs"]
 mod plans;
 
-use support::Bytes;
+use fs_core::test_support::ImageDevice;
+use support::FileVolume;
+
+/// A fixture on disk, read through its file. The image a test built is
+/// written out and dropped, so the test holds the file, never the image.
+struct OnDisk {
+    device: ImageDevice,
+    volume: FileVolume,
+}
+
+impl BlockRead for OnDisk {
+    fn read_at(&self, offset: u64, output: &mut [u8]) -> fs_core::Result<()> {
+        self.device.read_at(offset, output)
+    }
+
+    fn size_bytes(&self) -> u64 {
+        self.volume.len()
+    }
+}
+
+/// The file itself: `read` a structure back to compare with what a verb
+/// returned.
+impl Deref for OnDisk {
+    type Target = FileVolume;
+    fn deref(&self) -> &FileVolume {
+        &self.volume
+    }
+}
+
+impl OnDisk {
+    fn new(volume: FileVolume) -> Self {
+        Self {
+            device: volume.read_only(),
+            volume,
+        }
+    }
+}
+
+/// `image`, built in memory by a fixture, on disk.
+fn disk(image: Vec<u8>) -> OnDisk {
+    OnDisk::new(support::on_disk("salvage", &image))
+}
+
+/// `length` bytes of zeros on disk.
+fn blank(length: u64) -> OnDisk {
+    OnDisk::new(support::blank("salvage-blank", length))
+}
 
 const FEATURES: [Feature; 9] = [
     Feature::FindCandidates,
@@ -59,7 +105,7 @@ const FEATURES: [Feature; 9] = [
 
 /// A source whose reads fail wherever they touch a bad range.
 struct Failing {
-    inner: Bytes,
+    inner: OnDisk,
     bad: Vec<Extent>,
 }
 
@@ -138,7 +184,7 @@ fn has(found: &[Damage], kind: DamageKind, location: Extent, structure: &str) ->
 
 #[test]
 fn capabilities_name_what_is_missing() {
-    let source = Bytes(fixtures::build_volume());
+    let source = disk(fixtures::build_volume());
     let adapter = ExfatSalvage::probe(&source);
     assert_eq!(adapter.capabilities(), Capabilities::default());
     assert!(FEATURES
@@ -167,14 +213,16 @@ fn capabilities_name_what_is_missing() {
 
 #[test]
 fn a_scan_matches_the_primitive_finder() {
+    // The primitive finder reads a buffer: it runs over the fixture as built,
+    // and the scan over the same bytes on disk once the buffer is dropped.
     let image = fixtures::reuse_image();
-    let source = Bytes(image.clone());
-    let (_, found) = scan(&source);
     let limits = Limits {
         cluster_count: fixtures::CLUSTER_COUNT,
         cluster_size: CLUSTER as u64,
     };
     let expected = find_sets(&image, image.len(), limits);
+    let source = disk(image);
+    let (_, found) = scan(&source);
     assert_eq!(found.len(), expected.len());
     for (candidate, set) in found.iter().zip(&expected) {
         assert_eq!(candidate.location.offset, set.offset as u64);
@@ -193,7 +241,7 @@ fn a_scan_matches_the_primitive_finder() {
 
 #[test]
 fn scans_keep_deleted_and_damaged_records_as_evidence() {
-    let source = Bytes(fixtures::build_volume());
+    let source = disk(fixtures::build_volume());
     let (_, found) = scan(&source);
 
     let gone = named(&found, "gone");
@@ -228,7 +276,7 @@ fn scans_keep_deleted_and_damaged_records_as_evidence() {
 
 #[test]
 fn a_sink_can_stop_a_scan_and_resume_it() {
-    let source = Bytes(fixtures::build_volume());
+    let source = disk(fixtures::build_volume());
     let (adapter, all) = scan(&source);
 
     let mut first = Vec::new();
@@ -252,7 +300,7 @@ fn a_sink_can_stop_a_scan_and_resume_it() {
 
 #[test]
 fn scans_start_on_entry_boundaries_and_stay_inside_the_source() {
-    let source = Bytes(fixtures::build_volume());
+    let source = disk(fixtures::build_volume());
     let (adapter, all) = scan(&source);
     let keep = named(&all, "keep.mp3").location.offset;
 
@@ -277,13 +325,12 @@ fn scans_start_on_entry_boundaries_and_stay_inside_the_source() {
 
 #[test]
 fn sets_across_scan_windows_are_found() {
-    let mut image = vec![0u8; 3 << 20];
     let set = entry_set("straddle.bin", false, 9, 100, true, true);
     let first = (1 << 20) - 64;
     let second = (2 << 20) + 32;
-    image[first..first + set.len()].copy_from_slice(&set);
-    image[second..second + set.len()].copy_from_slice(&set);
-    let source = Bytes(image.clone());
+    let source = blank(3 << 20);
+    source.write(first as u64, &set);
+    source.write(second as u64, &set);
 
     let adapter = ExfatSalvage::probe(&source);
     assert!(adapter.boot().is_none());
@@ -300,6 +347,11 @@ fn sets_across_scan_windows_are_found() {
         cluster_count: 0xFFFF_FFF5,
         cluster_size: 1 << 25,
     };
+    // The primitive finder reads a buffer: the same 3 MiB, built only for
+    // this last check.
+    let mut image = vec![0u8; 3 << 20];
+    image[first..first + set.len()].copy_from_slice(&set);
+    image[second..second + set.len()].copy_from_slice(&set);
     assert_eq!(find_sets(&image, image.len(), limits).len(), 2);
 }
 
@@ -307,7 +359,7 @@ fn sets_across_scan_windows_are_found() {
 fn scans_report_unreadable_sectors_and_skip_records_over_them() {
     let keep = position(5);
     let source = Failing {
-        inner: Bytes(fixtures::build_volume()),
+        inner: disk(fixtures::build_volume()),
         bad: vec![Extent::new(keep, 1024)],
     };
     let adapter = ExfatSalvage::probe(&source);
@@ -331,7 +383,7 @@ fn scans_report_unreadable_sectors_and_skip_records_over_them() {
 fn scans_work_without_geometry_and_walks_say_so() {
     let mut image = fixtures::build_volume();
     image[..SECTOR * 24].fill(0);
-    let source = Bytes(image);
+    let source = disk(image);
     let (adapter, found) = scan(&source);
     assert!(adapter.boot().is_none());
     let keep = named(&found, "keep.mp3");
@@ -373,7 +425,7 @@ fn scans_work_without_geometry_and_walks_say_so() {
 #[test]
 fn probing_reads_each_sector_size_and_either_copy() {
     for shift in [9, 12] {
-        let adapter = ExfatSalvage::probe(&Bytes(support::volume(shift)));
+        let adapter = ExfatSalvage::probe(&OnDisk::new(support::volume(shift)));
         assert_eq!(adapter.boot().unwrap().bytes_per_sector_shift, shift);
     }
 
@@ -384,7 +436,7 @@ fn probing_reads_each_sector_size_and_either_copy() {
         b"NTFS    ",
     );
     builder.image[..SECTOR].copy_from_slice(&main);
-    let source = Bytes(builder.image);
+    let source = disk(builder.image);
     let (adapter, found) = scan(&source);
     assert_eq!(adapter.boot().unwrap().percent_in_use, 59, "backup copy");
     let walk = adapter
@@ -400,7 +452,7 @@ fn probing_reads_each_sector_size_and_either_copy() {
 
 #[test]
 fn walks_follow_contiguous_and_fat_claims() {
-    let source = Bytes(fixtures::build_volume());
+    let source = disk(fixtures::build_volume());
     let (adapter, found) = scan(&source);
 
     let keep = adapter
@@ -443,7 +495,7 @@ fn broken_walks_keep_what_they_reached() {
     builder.fat(31, 30);
     builder.fat(40, 41);
     builder.fat(41, 0x0FFF_0000);
-    let source = Bytes(builder.image);
+    let source = disk(builder.image);
     let (adapter, found) = scan(&source);
 
     let short = adapter
@@ -507,7 +559,7 @@ fn broken_walks_keep_what_they_reached() {
 fn walks_stop_at_unreadable_fat_sectors() {
     let fat = fat_word(0).offset;
     let source = Failing {
-        inner: Bytes(fixtures::build_volume()),
+        inner: disk(fixtures::build_volume()),
         bad: vec![Extent::new(fat, 512)],
     };
     let (adapter, found) = scan(&source);
@@ -522,10 +574,10 @@ fn walks_stop_at_unreadable_fat_sectors() {
 fn a_bad_fat_sector_spares_the_words_of_its_neighbours() {
     // The FAT's last sector holds no word a chain here uses; every walk reads
     // its words from the first sector, which reads (#107).
-    let healthy = Bytes(fixtures::build_volume());
+    let healthy = disk(fixtures::build_volume());
     let (adapter, found) = scan(&healthy);
     let source = Failing {
-        inner: Bytes(fixtures::build_volume()),
+        inner: disk(fixtures::build_volume()),
         bad: vec![Extent::new(fat_word(0).offset + 7 * SECTOR as u64, 512)],
     };
     for candidate in &found {
@@ -553,7 +605,7 @@ fn the_tree_keeps_parents_orphans_and_conflicts() {
         27,
         &[entry_set("again", true, 21, CLUSTER as u64, true, true)],
     );
-    let source = Bytes(builder.image);
+    let source = disk(builder.image);
     let (adapter, found) = scan(&source);
     let tree = adapter.rebuild_tree(&source, &found).unwrap();
     assert_eq!(tree.nodes.len(), found.len());
@@ -595,7 +647,7 @@ fn damage_reports_name_only_what_is_wrong() {
     let mut builder = volume();
     builder.put(4, 0, &table);
     builder.put(ROOT_CLUSTER, 32, &upcase_entry(4, &table));
-    let found = damage(&Bytes(builder.image));
+    let found = damage(&disk(builder.image));
     assert_eq!(found.len(), 2, "{found:?}");
     for (offset, structure) in [(0, "main boot region"), (12, "backup boot region")] {
         let sector = SECTOR as u64;
@@ -615,7 +667,7 @@ fn damage_reports_cover_boot_copies_and_volume_flags() {
     builder.image[510] = 0;
     builder.image[0] = 0;
     builder.image[20] = 1;
-    let found = damage(&Bytes(builder.image));
+    let found = damage(&disk(builder.image));
     let main = "main boot region";
     let sector = SECTOR as u64;
     assert!(has(
@@ -649,7 +701,7 @@ fn damage_reports_cover_boot_copies_and_volume_flags() {
 
     let mut builder = volume();
     builder.image[106] = 0x06;
-    let found = damage(&Bytes(builder.image));
+    let found = damage(&disk(builder.image));
     let flags: Vec<_> = found
         .iter()
         .filter(|damage| damage.structure == "volume flags")
@@ -671,7 +723,7 @@ fn damage_reports_cover_the_root_directory() {
 
     let mut builder = volume();
     builder.image[root as usize] = 0x01;
-    let found = damage(&Bytes(builder.image));
+    let found = damage(&disk(builder.image));
     assert!(has(
         &found,
         DamageKind::Missing,
@@ -683,7 +735,7 @@ fn damage_reports_cover_the_root_directory() {
     builder.image[root as usize + 1] = 0x04;
     builder.image[root as usize + 24] = 24;
     builder.image[root as usize + 36..root as usize + 40].copy_from_slice(&[1, 2, 3, 4]);
-    let found = damage(&Bytes(builder.image));
+    let found = damage(&disk(builder.image));
     assert!(has(
         &found,
         DamageKind::Malformed,
@@ -706,16 +758,16 @@ fn damage_reports_cover_the_root_directory() {
     let mut builder = volume();
     builder.image[root as usize + 32 + 24..root as usize + 32 + 32]
         .copy_from_slice(&0u64.to_le_bytes());
-    let found = damage(&Bytes(builder.image));
+    let found = damage(&disk(builder.image));
     assert!(has(&found, DamageKind::Malformed, entry(1), "upcase table"));
 
     let mut builder = volume();
     builder.image[root as usize + 32 + 24..root as usize + 32 + 32]
         .copy_from_slice(&(2 * CLUSTER as u64).to_le_bytes());
-    let found = damage(&Bytes(builder.image.clone()));
+    let found = damage(&disk(builder.image.clone()));
     assert!(has(&found, DamageKind::Broken, fat_word(4), "upcase table"));
     builder.fat(4, FAT_END);
-    let found = damage(&Bytes(builder.image));
+    let found = damage(&disk(builder.image));
     assert!(has(&found, DamageKind::Broken, fat_word(4), "upcase table"));
 
     let mut builder = volume();
@@ -724,7 +776,7 @@ fn damage_reports_cover_the_root_directory() {
     builder.image[upcase..upcase + 8].copy_from_slice(&[0x41, 0, 0x42, 0, 0xFF, 0xFF, 0xFF, 0xFF]);
     let checksum = fs_exfat::primitives::checksum32(&builder.image[upcase..upcase + 100]);
     builder.image[root as usize + 36..root as usize + 40].copy_from_slice(&checksum.to_le_bytes());
-    let found = damage(&Bytes(builder.image));
+    let found = damage(&disk(builder.image));
     assert!(has(
         &found,
         DamageKind::Malformed,
@@ -738,7 +790,7 @@ fn damage_reports_cover_the_root_chain() {
     let mut builder = volume();
     builder.fat(ROOT_CLUSTER, 0);
     builder.image[position(ROOT_CLUSTER) as usize] = 0x01;
-    let found = damage(&Bytes(builder.image));
+    let found = damage(&disk(builder.image));
     assert!(has(
         &found,
         DamageKind::Broken,
@@ -754,7 +806,7 @@ fn damage_reports_cover_the_root_chain() {
 
     let mut builder = volume();
     builder.fat(ROOT_CLUSTER, ROOT_CLUSTER);
-    let found = damage(&Bytes(builder.image));
+    let found = damage(&disk(builder.image));
     assert!(has(
         &found,
         DamageKind::Broken,
@@ -762,7 +814,7 @@ fn damage_reports_cover_the_root_chain() {
         "root directory chain"
     ));
 
-    let source = Bytes(fixtures::build_volume());
+    let source = disk(fixtures::build_volume());
     let mut boot = ExfatSalvage::probe(&source).boot().unwrap().clone();
     boot.root_cluster = 500;
     let mut found = Vec::new();
@@ -782,7 +834,7 @@ fn damage_reports_cover_the_root_chain() {
         builder.fat(cluster, cluster + 1);
     }
     builder.fat(12, FAT_END);
-    let source = Bytes(builder.image);
+    let source = disk(builder.image);
     let mut boot = ExfatSalvage::probe(&source).boot().unwrap().clone();
     boot.sectors_per_cluster_shift = 16;
     let adapter = ExfatSalvage::from_boot(boot);
@@ -809,7 +861,7 @@ fn unreadable_structures_are_damage_not_errors() {
     let root = position(ROOT_CLUSTER);
     let fat = fat_word(0).offset;
     let source = Failing {
-        inner: Bytes(fixtures::build_volume()),
+        inner: disk(fixtures::build_volume()),
         bad: vec![Extent::new(12 * sector, sector), Extent::new(root, 512)],
     };
     let found = damage(&source);
@@ -830,7 +882,7 @@ fn unreadable_structures_are_damage_not_errors() {
         .any(|damage| damage.structure == "boot regions"));
 
     let source = Failing {
-        inner: Bytes(fixtures::build_volume()),
+        inner: disk(fixtures::build_volume()),
         bad: vec![Extent::new(fat, 512), Extent::new(position(4), 512)],
     };
     let found = damage(&source);
@@ -847,7 +899,7 @@ fn unreadable_structures_are_damage_not_errors() {
     builder.fat(4, 5);
     builder.fat(5, FAT_END);
     let source = Failing {
-        inner: Bytes(builder.image),
+        inner: disk(builder.image),
         bad: vec![Extent::new(position(5), 512)],
     };
     let found = damage(&source);
@@ -861,7 +913,7 @@ fn unreadable_structures_are_damage_not_errors() {
 
 #[test]
 fn a_sink_can_stop_a_damage_report() {
-    let source = Bytes(fixtures::build_volume());
+    let source = disk(fixtures::build_volume());
     let mut seen = 0;
     let mut stop = |_damage: Damage| {
         seen += 1;
@@ -877,8 +929,7 @@ fn a_sink_can_stop_a_damage_report() {
 
 #[test]
 fn extents_read_at_offsets_inside_their_bounds() {
-    let image = fixtures::build_volume();
-    let source = Bytes(image.clone());
+    let source = disk(fixtures::build_volume());
     let adapter = ExfatSalvage::probe(&source);
     let extent = Extent::new(position(10), 100);
 
@@ -889,7 +940,7 @@ fn extents_read_at_offsets_inside_their_bounds() {
             .unwrap(),
         8
     );
-    assert_eq!(output, image[position(10) as usize + 16..][..8]);
+    assert_eq!(output[..], source.read(position(10) + 16, 8)[..]);
 
     let mut output = [0u8; 64];
     assert_eq!(
@@ -917,7 +968,7 @@ fn extents_read_at_offsets_inside_their_bounds() {
     }
 
     let failing = Failing {
-        inner: Bytes(image),
+        inner: disk(fixtures::build_volume()),
         bad: vec![Extent::new(position(10), 512)],
     };
     let error = adapter
@@ -935,8 +986,7 @@ fn extents_read_at_offsets_inside_their_bounds() {
 
 #[test]
 fn plans_materialize_with_provenance() {
-    let image = fixtures::build_volume();
-    let source = Bytes(image.clone());
+    let source = disk(fixtures::build_volume());
     let adapter = ExfatSalvage::probe(&source);
     let start = position(30);
     let plan = Plan::new(vec![
@@ -952,7 +1002,7 @@ fn plans_materialize_with_provenance() {
     let report = adapter.materialize(&source, &plan, &mut output).unwrap();
 
     let mut expected = b"head".to_vec();
-    expected.extend_from_slice(&image[start as usize..start as usize + 70_030]);
+    expected.extend_from_slice(&source.read(start, 70_030));
     expected.extend(std::iter::repeat_n(0, 70_000));
     expected.extend_from_slice(b"tail");
     assert_eq!(output, expected);
@@ -986,10 +1036,9 @@ fn plans_materialize_with_provenance() {
 
 #[test]
 fn unreadable_plan_bytes_are_flagged_and_the_rest_still_runs() {
-    let image = fixtures::build_volume();
     let start = position(30);
     let source = Failing {
-        inner: Bytes(image.clone()),
+        inner: disk(fixtures::build_volume()),
         bad: vec![Extent::new(start + 1024, 512)],
     };
     let adapter = ExfatSalvage::probe(&source);
@@ -1000,19 +1049,16 @@ fn unreadable_plan_bytes_are_flagged_and_the_rest_still_runs() {
         report.unreadable().collect::<Vec<_>>(),
         [Extent::new(1024, 512)]
     );
-    assert_eq!(output[..1024], image[start as usize..start as usize + 1024]);
+    assert_eq!(output[..1024], source.inner.read(start, 1024)[..]);
     assert!(output[1024..1536].iter().all(|byte| *byte == 0));
-    assert_eq!(
-        output[1536..],
-        image[start as usize + 1536..start as usize + 2048]
-    );
+    assert_eq!(output[1536..], source.inner.read(start + 1536, 512)[..]);
     assert_eq!(report.ranges.len(), 3);
     assert_eq!(report.source_of(1100), Some(start + 1100));
 }
 
 #[test]
 fn plans_are_checked_before_anything_is_written() {
-    let source = Bytes(fixtures::build_volume());
+    let source = disk(fixtures::build_volume());
     let adapter = ExfatSalvage::probe(&source);
     let size = source.size_bytes();
     for steps in [
@@ -1055,7 +1101,7 @@ fn plans_are_checked_before_anything_is_written() {
 
 #[test]
 fn evidence_and_plans_are_plain_serializable_data() {
-    let source = Bytes(fixtures::build_volume());
+    let source = disk(fixtures::build_volume());
     let (adapter, found) = scan(&source);
     let json = serde_json::to_string(&found).unwrap();
     let back: Vec<Candidate<EntrySetDetail>> = serde_json::from_str(&json).unwrap();
@@ -1092,18 +1138,18 @@ fn evidence_and_plans_are_plain_serializable_data() {
 
 #[test]
 fn root_entries_keep_their_offsets() {
-    let image = fixtures::build_volume();
-    let root = position(ROOT_CLUSTER) as usize;
-    let metadata = RawRootMetadata::parse(&image[root..root + CLUSTER]);
+    let image = disk(fixtures::build_volume());
+    let root = position(ROOT_CLUSTER);
+    let metadata = RawRootMetadata::parse(&image.read(root, CLUSTER));
     let offsets: Vec<_> = metadata.entries.iter().map(|entry| entry.offset).collect();
     assert_eq!(offsets, [0, 32, 64, 160, 192, 224]);
-    let header = BootSectorHeader::parse(&image).unwrap();
+    let header = BootSectorHeader::parse(&image.read(0, SECTOR)).unwrap();
     assert_eq!(header.sector.root_cluster, ROOT_CLUSTER);
 }
 
 #[test]
 fn second_fat_volumes_use_the_active_fat_and_need_both_bitmaps() {
-    let source = Bytes(fixtures::build_volume());
+    let source = disk(fixtures::build_volume());
     let mut boot = ExfatSalvage::probe(&source).boot().unwrap().clone();
     boot.number_of_fats = 2;
     let mut found = Vec::new();
@@ -1148,7 +1194,7 @@ fn root_entries_are_located_across_root_clusters() {
     let mut bitmap = fixtures::bitmap_entry(fixtures::BITMAP_CLUSTER, 25);
     bitmap[1] = 0x02;
     builder.put(8, 32, &bitmap);
-    let found = damage(&Bytes(builder.image));
+    let found = damage(&disk(builder.image));
     assert!(has(
         &found,
         DamageKind::Missing,
@@ -1195,7 +1241,7 @@ fn damage_reports_stop_cleanly_after_any_finding() {
     builder.image[0] = 0;
     builder.image[20] = 1;
     builder.image[510] = 0;
-    let source = Bytes(builder.image);
+    let source = disk(builder.image);
     assert!(stops_after_every_finding(&ExfatSalvage::probe(&source), &source) >= 7);
 
     let mut builder = volume();
@@ -1205,17 +1251,17 @@ fn damage_reports_stop_cleanly_after_any_finding() {
     let upcase = position(4) as usize;
     // A run of 0 is read as no mappings (#75); this run passes FFFFh.
     builder.image[upcase..upcase + 8].copy_from_slice(&[0x41, 0, 0x42, 0, 0xFF, 0xFF, 0xFF, 0xFF]);
-    let source = Bytes(builder.image);
+    let source = disk(builder.image);
     assert!(stops_after_every_finding(&ExfatSalvage::probe(&source), &source) >= 8);
 
     let mut builder = volume();
     builder.image[root] = 0x01;
     builder.image[root + 32] = 0x02;
-    let source = Bytes(builder.image);
+    let source = disk(builder.image);
     assert!(stops_after_every_finding(&ExfatSalvage::probe(&source), &source) >= 4);
 
     let source = Failing {
-        inner: Bytes(fixtures::build_volume()),
+        inner: disk(fixtures::build_volume()),
         bad: vec![
             Extent::new(0, 512),
             Extent::new(12 * SECTOR as u64, 512),
@@ -1223,7 +1269,7 @@ fn damage_reports_stop_cleanly_after_any_finding() {
         ],
     };
     let adapter = ExfatSalvage::from_boot(
-        ExfatSalvage::probe(&Bytes(fixtures::build_volume()))
+        ExfatSalvage::probe(&disk(fixtures::build_volume()))
             .boot()
             .unwrap()
             .clone(),
@@ -1235,7 +1281,7 @@ fn damage_reports_stop_cleanly_after_any_finding() {
         builder.fat(cluster, cluster + 1);
     }
     builder.fat(12, FAT_END);
-    let source = Bytes(builder.image);
+    let source = disk(builder.image);
     let mut boot = ExfatSalvage::probe(&source).boot().unwrap().clone();
     boot.sectors_per_cluster_shift = 16;
     assert!(stops_after_every_finding(&ExfatSalvage::from_boot(boot), &source) >= 2);

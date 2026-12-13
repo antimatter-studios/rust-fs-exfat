@@ -5,11 +5,13 @@
 //! Salvage promises evidence, not files, so these hold each result to what its
 //! documentation says the evidence means, against the source bytes themselves.
 //! A source here can refuse reads: [`Faulty`] fails the sectors an input names,
-//! because unreadable bytes are what salvage exists for.
+//! because unreadable bytes are what salvage exists for. A source's bytes are
+//! a volume on disk or a pattern worked out as it is read, never an image in
+//! memory, and the checks read the stretches they compare.
 
 #![allow(deprecated)]
 
-use super::support::{self, file_set, put16, put32, put64, seal_set};
+use super::support::{self, file_set, put16, put32, put64, seal_set, FileVolume};
 use super::{
     apply_patches, geometry, reseal_sets, seal, template, u32_at, BITMAP, FAT, FLAT, REGIONS, ROOT,
     SECTOR,
@@ -29,17 +31,46 @@ use fs_exfat::salvage::{
 use std::collections::HashSet;
 use std::io;
 use std::ops::ControlFlow;
+use std::sync::Arc;
 
 /// A source whose listed 512-byte sectors fail to read. It also holds the
 /// crate to its promise that every read a device sees is 512-byte aligned.
 pub struct Faulty {
-    pub bytes: Vec<u8>,
-    pub bad: Vec<u64>,
+    /// Every byte of the source, fault or not: what the checks compare with.
+    data: Arc<dyn BlockRead>,
+    size: u64,
+    bad: Vec<u64>,
+    /// The file `data` reads, when there is one, removed with the source.
+    _volume: Option<FileVolume>,
 }
 
+/// The most bytes an entry set spans: 256 entries.
+const SET_BYTES: u64 = 256 * 32;
+
 impl Faulty {
+    /// `volume`, with the sectors in `bad` failing.
+    fn on_disk(volume: FileVolume, bad: Vec<u64>) -> Self {
+        let data: Arc<dyn BlockRead> = Arc::new(volume.read_only());
+        Self {
+            data,
+            size: volume.len(),
+            bad,
+            _volume: Some(volume),
+        }
+    }
+
+    /// `length` bytes of [`Pattern`], with the sectors in `bad` failing.
+    fn pattern(length: u64, bad: Vec<u64>) -> Self {
+        Self {
+            data: Arc::new(Pattern(length)),
+            size: length,
+            bad,
+            _volume: None,
+        }
+    }
+
     fn size(&self) -> u64 {
-        self.bytes.len() as u64
+        self.size
     }
 
     /// Whether a sector reads: it lies wholly on the source and is not bad.
@@ -52,12 +83,69 @@ impl Faulty {
         start >= end || (start / 512..end.div_ceil(512)).all(|sector| self.sector_reads(sector))
     }
 
-    fn at(&self, extent: Extent) -> &[u8] {
-        &self.bytes[extent.offset as usize..extent.end().unwrap() as usize]
+    /// The bytes from `start` to `end`, unreadable sectors included.
+    fn bytes(&self, start: u64, end: u64) -> Vec<u8> {
+        assert!(
+            start <= end && end <= self.size,
+            "bytes {start}..{end} of a {}-byte source",
+            self.size
+        );
+        let mut bytes = vec![0; (end - start) as usize];
+        self.data.read_at(start, &mut bytes).unwrap();
+        bytes
     }
 
+    fn at(&self, extent: Extent) -> Vec<u8> {
+        self.bytes(extent.offset, extent.end().unwrap())
+    }
+
+    fn byte(&self, offset: u64) -> u8 {
+        self.bytes(offset, offset + 1)[0]
+    }
+
+    /// The little-endian word at `offset`, or none past the end of the source.
     fn word(&self, offset: u64) -> Option<u32> {
-        u32_at(&self.bytes, usize::try_from(offset).ok()?)
+        let end = offset.checked_add(4).filter(|end| *end <= self.size)?;
+        Some(u32::from_le_bytes(
+            self.bytes(offset, end).try_into().unwrap(),
+        ))
+    }
+
+    /// `parse_set` at `at` on the whole source. A set reads at most
+    /// [`SET_BYTES`] from where it starts, so those are all it is given.
+    fn set_at(&self, at: u64, limits: Limits) -> Option<EntrySet> {
+        if at > self.size {
+            return None;
+        }
+        let bytes = self.bytes(at, at.saturating_add(SET_BYTES).min(self.size));
+        let mut set = parse_set(&bytes, 0, limits)?;
+        set.offset = at as usize;
+        Some(set)
+    }
+
+    /// `find_sets` over the whole source, a mebibyte at a time. Each window
+    /// holds [`SET_BYTES`] past where its search ends, so every set that
+    /// starts in it is whole, and the next window starts where the carver's
+    /// last step in this one ended.
+    fn sets(&self, limits: Limits) -> Vec<EntrySet> {
+        const WINDOW: u64 = 1 << 20;
+        let mut found = Vec::new();
+        let mut start = 0;
+        while start < self.size {
+            let search = WINDOW.min(self.size - start);
+            let bytes = self.bytes(start, (start + search + SET_BYTES).min(self.size));
+            // Steps are whole entries from the window's start: past the last
+            // set, the carver steps an entry at a time to the search's end.
+            let mut next = start + search.div_ceil(32) * 32;
+            for mut set in find_sets(&bytes, search as usize, limits) {
+                let step = if set.checksum_ok { set.slots * 32 } else { 32 };
+                next = next.max(start + (set.offset + step) as u64);
+                set.offset += start as usize;
+                found.push(set);
+            }
+            start = next;
+        }
+        found
     }
 }
 
@@ -79,12 +167,38 @@ impl BlockRead for Faulty {
         if !self.readable(offset, end) {
             return Err(fs_core::Error::Io(io::Error::other("bad sector")));
         }
-        output.copy_from_slice(&self.bytes[offset as usize..end as usize]);
-        Ok(())
+        self.data.read_at(offset, output)
     }
 
     fn size_bytes(&self) -> u64 {
         self.size()
+    }
+}
+
+/// The plan target's source bytes, a counting pattern: byte `i` is
+/// `i * 7 + i / 251`, worked out as it is read.
+struct Pattern(u64);
+
+impl BlockRead for Pattern {
+    fn read_at(&self, offset: u64, output: &mut [u8]) -> fs_core::Result<()> {
+        if offset
+            .checked_add(output.len() as u64)
+            .is_none_or(|end| end > self.0)
+        {
+            return Err(fs_core::Error::OutOfBounds {
+                offset,
+                len: output.len() as u64,
+                size: self.0,
+            });
+        }
+        for (index, byte) in (offset..).zip(output.iter_mut()) {
+            *byte = (index * 7 + index / 251) as u8;
+        }
+        Ok(())
+    }
+
+    fn size_bytes(&self) -> u64 {
+        self.0
     }
 }
 
@@ -370,7 +484,8 @@ pub fn chain_islands(data: &[u8]) -> bool {
 fn island_boot() -> &'static primitives::BootSector {
     static BOOT: std::sync::OnceLock<primitives::BootSector> = std::sync::OnceLock::new();
     BOOT.get_or_init(|| {
-        primitives::BootSectorHeader::parse(&support::volume(9))
+        // The boot sector alone: the header is its first 512 bytes.
+        primitives::BootSectorHeader::parse(&support::volume(9).read(0, 512))
             .unwrap()
             .sector
     })
@@ -571,23 +686,27 @@ fn salvage_source(data: &[u8]) -> Faulty {
     let [flags, cut, bad @ ..] = data.get(..6).unwrap_or(&[0; 6]) else {
         unreachable!()
     };
-    let whole = template();
-    let mut image = if flags & 64 == 0 {
-        whole[..SALVAGE_BYTES].to_vec()
-    } else {
-        whole.to_vec()
-    };
+    // The template's structures, damaged in memory, then written to a volume
+    // of the source's length; past them it reads as zeros.
+    let mut image = template().to_vec();
     if flags & 8 != 0 {
         two_fats(&mut image, flags & 16 != 0);
     }
     apply_patches(&mut image, &SALVAGE_REGIONS, data.get(6..).unwrap_or(&[]));
     seal(&mut image, *flags);
+    let mut length = if flags & 64 == 0 {
+        SALVAGE_BYTES
+    } else {
+        support::VOLUME_BYTES as usize
+    };
     if *cut != 0 {
-        image.truncate(usize::from(*cut) * 1024);
+        length = length.min(usize::from(*cut) * 1024);
     }
     if flags & 32 != 0 {
-        image.truncate(image.len() - 100);
+        length -= 100;
     }
+    let volume = FileVolume::new("fuzz-salvage", length as u64);
+    volume.write(0, &image[..image.len().min(length)]);
     let mut bad: Vec<u64> = bad
         .iter()
         .filter(|sector| **sector != 0)
@@ -595,7 +714,7 @@ fn salvage_source(data: &[u8]) -> Faulty {
         .collect();
     bad.sort_unstable();
     bad.dedup();
-    Faulty { bytes: image, bad }
+    Faulty::on_disk(volume, bad)
 }
 
 /// Gives the template a Second FAT and Second Allocation Bitmap, the TexFAT
@@ -713,13 +832,14 @@ fn scan(adapter: &ExfatSalvage, source: &Faulty, limits: Limits) -> Vec<Candidat
         previous = Some(candidate);
         let continuation = &candidate.detail.continuation;
         if continuation.is_empty() {
-            let set = parse_set(&source.bytes, at as usize, limits)
+            let set = source
+                .set_at(at, limits)
                 .expect("a candidate is a set where it stands");
             assert_eq!(candidate, &as_candidate(set, at));
         } else {
             // A set that runs into a distant cluster (#99) is its entries in
             // the first cluster followed by each continued piece.
-            let mut bytes = source.bytes[at as usize..end as usize].to_vec();
+            let mut bytes = source.bytes(at, end);
             for piece in continuation {
                 let piece_end = piece.end().unwrap();
                 assert!(piece_end <= size, "{candidate:?}");
@@ -727,7 +847,7 @@ fn scan(adapter: &ExfatSalvage, source: &Faulty, limits: Limits) -> Vec<Candidat
                     source.readable(piece.offset, piece_end),
                     "a continuation overlaps unreadable bytes"
                 );
-                bytes.extend_from_slice(&source.bytes[piece.offset as usize..piece_end as usize]);
+                bytes.extend(source.bytes(piece.offset, piece_end));
             }
             let set = parse_set(&bytes, 0, limits).expect("a split candidate is a set when joined");
             let mut whole = as_candidate(set, at);
@@ -743,7 +863,8 @@ fn scan(adapter: &ExfatSalvage, source: &Faulty, limits: Limits) -> Vec<Candidat
             .filter(|candidate| !candidate.detail.continuation.is_empty())
             .map(|candidate| candidate.location.offset)
             .collect();
-        let carved: Vec<_> = find_sets(&source.bytes, source.bytes.len(), limits)
+        let carved: Vec<_> = source
+            .sets(limits)
             .into_iter()
             .filter(|set| !split.contains(&(set.offset as u64)))
             .map(|set| {
@@ -1060,7 +1181,7 @@ fn reads(adapter: &ExfatSalvage, source: &Faulty, extents: &[Extent]) {
                 Ok(read) => {
                     assert_eq!(read as u64, count);
                     assert!(source.readable(start, start + count));
-                    assert_eq!(&buffer[..read], source.at(Extent::new(start, count)));
+                    assert_eq!(&buffer[..read], &source.at(Extent::new(start, count))[..]);
                 }
                 Err(SalvageError::Device(_)) => {
                     assert!(!source.readable(start, start + count))
@@ -1157,7 +1278,7 @@ fn uninterpreted(
         assert_eq!(entry.location.length, 32);
         let at = entry.location.offset;
         assert!(source.readable(at, at + 32), "{entry:?}");
-        assert_eq!(source.bytes[at as usize], entry.entry_type, "{entry:?}");
+        assert_eq!(source.byte(at), entry.entry_type, "{entry:?}");
         assert_eq!(entry.in_use, entry.entry_type & 0x80 != 0);
         assert_eq!(UninterpretedKind::of(entry.entry_type), Some(entry.kind));
         match entry.directory {
@@ -1304,7 +1425,7 @@ fn upcase(adapter: &ExfatSalvage, source: &Faulty, candidates: &[Candidate<Entry
         let bytes: Vec<u8> = report
             .extents
             .iter()
-            .flat_map(|extent| source.at(*extent).to_vec())
+            .flat_map(|extent| source.at(*extent))
             .collect();
         let checksum = source.word(entry.offset + 4).unwrap();
         let table = RawUpcaseTable::parse(&bytes, checksum);
@@ -1320,7 +1441,7 @@ fn upcase(adapter: &ExfatSalvage, source: &Faulty, candidates: &[Candidate<Entry
     if let Some(entry) = report.entry {
         assert_eq!(entry.length, 32);
         if source.readable(entry.offset, entry.offset + 32) {
-            assert_eq!(source.bytes[entry.offset as usize], 0x82);
+            assert_eq!(source.byte(entry.offset), 0x82);
         }
     }
     for name in candidates
@@ -1483,16 +1604,13 @@ pub fn plan(data: &[u8]) -> bool {
     };
     let body = data.get(4..).unwrap_or(&[]);
     let length = usize::from(*size) * 1024 + if flags & 1 != 0 { 300 } else { 0 };
-    let source = Faulty {
-        bytes: (0..length)
-            .map(|index| (index * 7 + index / 251) as u8)
-            .collect(),
-        bad: bad
-            .iter()
+    let source = Faulty::pattern(
+        length as u64,
+        bad.iter()
             .filter(|sector| **sector != 0)
             .map(|sector| u64::from(*sector) - 1)
             .collect(),
-    };
+    );
     let plan = if flags & 2 != 0 {
         match serde_json::from_slice::<Plan>(body) {
             Ok(plan) => plan,
@@ -1752,7 +1870,7 @@ fn materialize(adapter: &ExfatSalvage, source: &Faulty, plan: &Plan) -> bool {
         let end = from.end().unwrap();
         if range.readable {
             assert!(source.readable(from.offset, end), "{range:?}");
-            assert_eq!(written, source.at(from));
+            assert_eq!(written, &source.at(from)[..]);
         } else {
             assert!(written.iter().all(|byte| *byte == 0), "{range:?}");
             // Lost bytes are narrowed to within a sector of one that fails.

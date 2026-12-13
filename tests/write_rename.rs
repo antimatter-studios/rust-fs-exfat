@@ -7,11 +7,10 @@ use fs_exfat::volume::Volume;
 use fs_exfat::write::{SetTimes, WriteVolume};
 use fs_exfat::Error;
 use std::collections::BTreeMap;
-use write_support::{format, Layout, Memory};
+use write_support::{format, Disk, FileVolume, Layout};
 
-fn mounted() -> (WriteVolume<Memory>, Memory) {
-    let (image, _) = format(&Layout::default());
-    let device = Memory::new(image);
+fn mounted() -> (WriteVolume<Disk>, Disk) {
+    let (device, _) = format(&Layout::default());
     (WriteVolume::mount(device.clone()).unwrap(), device)
 }
 
@@ -31,7 +30,7 @@ fn missing<Device: BlockRead>(volume: &Volume<Device>, path: &str) -> bool {
     matches!(volume.lookup(path), Err(Error::NotFound))
 }
 
-fn tree(image: Vec<u8>) -> BTreeMap<String, Option<Vec<u8>>> {
+fn tree(image: FileVolume) -> BTreeMap<String, Option<Vec<u8>>> {
     fn walk<Device: BlockRead>(
         volume: &Volume<Device>,
         prefix: &str,
@@ -48,7 +47,7 @@ fn tree(image: Vec<u8>) -> BTreeMap<String, Option<Vec<u8>>> {
             }
         }
     }
-    let volume = Volume::open(Memory::new(image)).unwrap();
+    let volume = Volume::open(Disk::new(image)).unwrap();
     let mut out = BTreeMap::new();
     walk(&volume, "", volume.root_directory().unwrap(), &mut out);
     out
@@ -236,18 +235,17 @@ fn times_attributes_and_the_label_are_set() {
     assert_eq!(volume.reader().metadata().label.as_deref(), Some(""));
     volume.set_label("BACKUP").unwrap();
     volume.unmount().unwrap();
-    let reread = Volume::open(Memory::new(device.snapshot())).unwrap();
+    let reread = Volume::open(Disk::new(device.snapshot())).unwrap();
     assert_eq!(reread.metadata().label.as_deref(), Some("BACKUP"));
     assert_eq!(*entry(&reread, "/f").timestamps(), times);
 }
 
 #[test]
 fn a_volume_without_a_label_entry_gains_one() {
-    let (mut image, geometry) = format(&Layout::default());
-    let root = geometry.cluster_offset(geometry.root);
-    assert_eq!(image[root], 0x83);
-    image[root] = 0x03;
-    let device = Memory::new(image);
+    let (device, geometry) = format(&Layout::default());
+    let root = geometry.cluster_offset(geometry.root) as u64;
+    assert_eq!(device.read(root, 1)[0], 0x83);
+    device.write(root, &[0x03]);
     let mut volume = WriteVolume::mount(device.clone()).unwrap();
     assert_eq!(volume.reader().metadata().label, None);
     volume.set_label("NEW").unwrap();
@@ -399,7 +397,7 @@ fn a_scripted_mix_of_every_operation_matches_a_model() {
 fn a_directory_s_times_change_when_its_entries_do() {
     let (mut volume, device) = mounted();
     let old = Timestamp::from_unix_milliseconds(1_000_000_000_000, 60).unwrap();
-    let reset = |volume: &mut WriteVolume<Memory>, path: &str| {
+    let reset = |volume: &mut WriteVolume<Disk>, path: &str| {
         volume
             .set_times(
                 path,
@@ -412,7 +410,7 @@ fn a_directory_s_times_change_when_its_entries_do() {
             .unwrap();
     };
     let start = Timestamp::now().unwrap().unix_milliseconds().unwrap();
-    let touched = |volume: &WriteVolume<Memory>, path: &str| {
+    let touched = |volume: &WriteVolume<Disk>, path: &str| {
         let times = *entry(volume.reader(), path).timestamps();
         assert_eq!(times.created, old, "{path}: Create stays as it was");
         times.modified != old
@@ -423,7 +421,7 @@ fn a_directory_s_times_change_when_its_entries_do() {
     volume.mkdir("/d").unwrap();
     volume.mkdir("/e").unwrap();
     volume.mkdir("/d/sub").unwrap();
-    type Step = fn(&mut WriteVolume<Memory>);
+    type Step = fn(&mut WriteVolume<Disk>);
     let steps: [(&str, Step, &[&str], &[&str]); 9] = [
         (
             "create",
@@ -493,6 +491,6 @@ fn a_directory_s_times_change_when_its_entries_do() {
         }
     }
     volume.unmount().unwrap();
-    let image = Volume::open(Memory::new(device.snapshot())).unwrap();
+    let image = Volume::open(Disk::new(device.snapshot())).unwrap();
     assert_ne!(entry(&image, "/d/sub").timestamps().modified, old);
 }

@@ -5,7 +5,7 @@
 //! 6.2.1) and the skip rules of section 8.2.
 
 use super::interface_support;
-use super::support;
+use super::support::{self, FileVolume, Patch};
 use fs_exfat::check::{check, CheckReport};
 use fs_exfat::primitives::UninterpretedCounts;
 use fs_exfat::volume::Volume;
@@ -47,11 +47,11 @@ fn with_secondaries(mut set: Vec<u8>, extra: &[Vec<u8>]) -> Vec<u8> {
 }
 
 /// The interface image with `Sub` holding `entries` instead of `Child.bin`.
-fn image_with(entries: &[Vec<u8>]) -> Vec<u8> {
+fn image_with(entries: &[Vec<u8>]) -> FileVolume {
     let mut bytes = interface_support::image();
     let entries = entries.concat();
-    bytes[SUB..SUB + 512].fill(0);
-    bytes[SUB..SUB + entries.len()].copy_from_slice(&entries);
+    support::fill(&mut bytes, SUB, 512, 0);
+    bytes.set(SUB, &entries);
     bytes
 }
 
@@ -59,8 +59,8 @@ fn child(extra: &[Vec<u8>]) -> Vec<u8> {
     with_secondaries(support::file_set("Child.bin", 0x20, 9, 7, true), extra)
 }
 
-fn checked(bytes: Vec<u8>) -> CheckReport {
-    check(&Volume::open(support::Bytes(bytes)).unwrap()).unwrap()
+fn checked(bytes: FileVolume) -> CheckReport {
+    check(&Volume::open(bytes.read_only()).unwrap()).unwrap()
 }
 
 #[test]
@@ -84,7 +84,7 @@ fn vendor_and_unknown_entries_are_counted_apart_from_the_verdict() {
         single(0x04),
         single(0x42),
     ]);
-    let volume = Volume::open(support::Bytes(bytes.clone())).unwrap();
+    let volume = Volume::open(bytes.read_only()).unwrap();
     let names: Vec<_> = volume
         .read_directory_path("/Sub")
         .unwrap()
@@ -132,7 +132,8 @@ fn vendor_and_unknown_entries_are_counted_apart_from_the_verdict() {
 fn an_unknown_critical_primary_in_use_still_fails_the_check() {
     // Section 8.2: the strict check refuses an unrecognized critical primary
     // as it did before counting; counting changes no verdict.
-    let volume = Volume::open(support::Bytes(image_with(&[child(&[]), single(0x84)]))).unwrap();
+    let image = image_with(&[child(&[]), single(0x84)]);
+    let volume = Volume::open(image.read_only()).unwrap();
     let error = check(&volume).unwrap_err().to_string();
     assert!(error.contains("critical directory entry"), "{error}");
 }
