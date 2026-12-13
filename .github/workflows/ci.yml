@@ -284,6 +284,16 @@ jobs:
     needs: unit-gate
     runs-on: ${{ needs.unit-gate.outputs.runner }}
     timeout-minutes: 30
+    env:
+      # TWO COMPILER AND LINKER PROCESSES AT A TIME. The job's peak, as the
+      # runner gate records it (cgroup memory.peak), was 1,548 MiB on main run
+      # 48914779285, all of it reached in `chore build`: four parallel rustc and
+      # linker processes plus the page cache of the files they write. Measured
+      # locally, the same `cargo build --locked --all-targets --all-features`
+      # from a clean target peaks at 963 MiB with 4 jobs and 673 MiB with 2,
+      # and takes 14 s instead of 18 s. The tests build nothing, so only the
+      # build and clippy are affected (#340).
+      CARGO_BUILD_JOBS: 2
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
