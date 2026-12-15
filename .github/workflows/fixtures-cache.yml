@@ -31,6 +31,7 @@ env:
   RUSTUP_TOOLCHAIN: 1.95.0
   CARGO_TERM_COLOR: never
   CI_APT_WRAPPER: sudo
+  FLTH_ENGINE: qemu
   # Keep the shared guest within the runner's 4 GiB per-job limit, as ci.yml
   # does: the harness's default profile boots 8 GiB, and a Ryzen runner
   # running the guest suite in it stops answering.
@@ -101,13 +102,8 @@ jobs:
       - name: Upstream virtiofsd 1.14.0
         # The tag must match LINUX_HARNESS_REF in chores.yml.
         uses: antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@latest
-      - name: KVM, QEMU and Vagrant
-        id: vm-host
+      - name: KVM and QEMU
         run: ../fs-linux-test-harness/scripts/ci-setup-linux.sh
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.vagrant.d/boxes
-          key: ${{ steps.vm-host.outputs.box-cache-key }}
       - name: chore tools
         run: chore tools
       - name: chore fixtures

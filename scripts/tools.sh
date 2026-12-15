@@ -21,7 +21,7 @@
 #   python3      chore lint's image-safety check, the macOS oracle's
 #                receipts, and rust-fs-core's family checks, which also need
 #                PyYAML
-#   the VM       Vagrant, QEMU and KVM/HVF: checked by the harness itself
+#   the VM       QEMU and KVM/HVF: checked by the harness itself
 #                (../fs-linux-test-harness/scripts/host-tools.sh, also
 #                `chore vm:host:check`), which knows what each platform needs
 #

@@ -13,8 +13,7 @@ chore_min_version: 0.19.0
 #   chore siblings     check out ../rust-fs-core and ../fs-linux-test-harness
 #                      at their pinned refs
 #   chore tools        install and verify what the HOST needs: ripgrep,
-#                      python3, and the VM (Vagrant, QEMU, KVM/HVF). NOT
-#                      exfatprogs
+#                      python3, and the VM (QEMU and KVM/HVF). NOT exfatprogs
 #   chore fixtures     build test-disks/*.img: formatted by mkfs.exfat and
 #                      populated by the kernel's exfat driver in the harness
 #                      VM, each with a manifest and the kernel's listing

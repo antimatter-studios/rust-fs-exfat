@@ -377,8 +377,9 @@ Rust 1.95.0 is pinned. Install `chore` 0.19.0, then let it check out the
 siblings and the host tools:
 
 ```sh
+export FLTH_ENGINE=qemu
 chore siblings   # ../rust-fs-core and ../fs-linux-test-harness at their pinned refs
-chore tools      # ripgrep, python3 with PyYAML, and the VM (Vagrant, QEMU, KVM or HVF)
+chore tools      # ripgrep, python3 with PyYAML, and the VM (QEMU and KVM or HVF)
 chore fixtures   # the kernel-made test-disks/*.img, built in the harness VM
 chore build
 chore lint
