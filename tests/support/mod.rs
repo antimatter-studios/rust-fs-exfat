@@ -75,6 +75,12 @@ impl FileVolume {
         self.0.open_device().expect("open the image for writing")
     }
 
+    pub fn durable_device(&self) -> ImageDevice {
+        self.0
+            .open_durable_device()
+            .expect("open the image for durable writes")
+    }
+
     /// The `length` bytes at `offset`.
     pub fn read(&self, offset: u64, length: usize) -> Vec<u8> {
         let mut bytes = vec![0; length];

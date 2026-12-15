@@ -35,8 +35,12 @@ struct Disk {
 
 impl Disk {
     fn new(length: u64) -> Self {
+        Self::open(length, FileVolume::device)
+    }
+
+    fn open(length: u64, open: impl FnOnce(&FileVolume) -> ImageDevice) -> Self {
         let volume = FileVolume::new("mkfs", length);
-        let device = Arc::new(volume.device());
+        let device = Arc::new(open(&volume));
         Self {
             volume: Arc::new(volume),
             device,
@@ -295,7 +299,7 @@ fn both_boot_regions_are_equal_and_carry_their_checksum() {
 
 #[test]
 fn the_boot_sector_is_written_last_after_a_flush() {
-    let device = Disk::new(8 * MIB);
+    let device = Disk::open(8 * MIB, FileVolume::durable_device);
     mkfs::format(&device, &options(512)).unwrap();
     let events = device.events.lock().unwrap();
     let count = events.len();
@@ -307,6 +311,13 @@ fn the_boot_sector_is_written_last_after_a_flush() {
         Event::Write(offset, _) => *offset >= 512,
         Event::Flush => true,
     }));
+    assert_eq!(
+        device.device.save_requests(),
+        events
+            .iter()
+            .filter(|event| **event == Event::Flush)
+            .count()
+    );
 }
 
 #[test]
