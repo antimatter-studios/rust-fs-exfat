@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
-use fs_core::BlockRead;
-use sha2::{Digest, Sha256};
+use fs_core::{test_support, BlockRead};
+use std::fmt::Write as _;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::ops::{Deref, Range};
@@ -262,15 +262,10 @@ pub fn assert_bytes(path: &Path, bytes: &[u8]) {
 }
 
 pub fn digest(path: &Path) -> String {
-    let mut file = File::open(path).unwrap();
-    let mut hash = Sha256::new();
-    let mut buffer = vec![0; CHUNK];
-    loop {
-        let count = file.read(&mut buffer).unwrap();
-        if count == 0 {
-            break;
-        }
-        hash.update(&buffer[..count]);
+    let digest = test_support::digest(&Image::open(path)).unwrap();
+    let mut hex = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        write!(&mut hex, "{byte:02x}").unwrap();
     }
-    format!("{:x}", hash.finalize())
+    hex
 }

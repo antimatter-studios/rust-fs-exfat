@@ -113,6 +113,7 @@ impl BlockDevice for Disk {
     }
 
     fn flush(&self) -> fs_core::Result<()> {
+        self.device.flush()?;
         self.events.lock().unwrap().push(Event::Flush);
         Ok(())
     }

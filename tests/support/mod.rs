@@ -9,7 +9,7 @@
 //! either, so a test edits a volume the same way it edits a structure.
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-use fs_core::test_support::ImageDevice;
+use fs_core::test_support::{self, ImageDevice, ImageFork};
 use fs_core::{BlockDevice, BlockRead};
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use std::path::{Path, PathBuf};
@@ -23,7 +23,8 @@ use std::path::{Path, PathBuf};
 /// every `put`, `seal` and `fill` helper works the same way as it does over a
 /// buffer.
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-pub struct FileVolume(fs_core::test_support::FileVolume);
+#[derive(Clone)]
+pub struct FileVolume(test_support::FileVolume);
 
 /// The directory the volumes live under. The released API insists the root is
 /// a disk-backed filesystem, so it is the platform's temporary directory
@@ -45,7 +46,7 @@ impl FileVolume {
 
     pub fn in_dir(root: &Path, tag: &str, len: u64) -> Self {
         Self(
-            fs_core::test_support::FileVolume::new_sparse(root, len)
+            test_support::FileVolume::new_sparse(root, len)
                 .unwrap_or_else(|error| panic!("{tag}: cannot create the image: {error}")),
         )
     }
@@ -55,9 +56,7 @@ impl FileVolume {
     }
 
     pub fn len(&self) -> u64 {
-        std::fs::metadata(self.path())
-            .expect("read the image's length")
-            .len()
+        self.read_only().size_bytes()
     }
 
     /// A volume always has its layout's length, so this is never true.
@@ -100,9 +99,14 @@ impl FileVolume {
     /// The volume as it is now, copied on disk.
     pub fn snapshot(&self) -> Self {
         Self(
-            fs_core::test_support::FileVolume::snapshot_from(&scratch_root(), self.path())
+            test_support::FileVolume::snapshot_from(&scratch_root(), self.path())
                 .expect("snapshot the image"),
         )
+    }
+
+    /// An independent writable case over this image while it is frozen.
+    pub fn fork(&self) -> ImageFork {
+        self.0.fork().expect("fork the image")
     }
 
     /// The offsets of the `unit`-byte regions that differ, an empty list when
@@ -129,9 +133,9 @@ impl FileVolume {
         differing
     }
 
-    /// Whether the two volumes hold the same bytes.
-    pub fn same_as(&self, other: &Self) -> bool {
-        self.differences(other, 512).is_empty()
+    /// The first byte that differs from another image or device.
+    pub fn first_difference(&self, other: &dyn BlockRead) -> Option<u64> {
+        test_support::first_difference(&self.read_only(), other).expect("compare the images")
     }
 }
 

@@ -4,13 +4,16 @@
 
 use crate::write_support;
 
+use fs_core::test_support::ImageFork;
+use fs_core::BlockDevice;
 use fs_exfat::volume::{ReadLimits, Volume};
 use fs_exfat::write::{NewEntry, SetTimes, WriteVolume};
 use fs_exfat::{check, mkfs, Error, Result};
 use write_support::{format, Disk, FileVolume, Geometry, Layout};
 
 type Writer = WriteVolume<Disk>;
-type Change = fn(&mut Writer) -> Result<()>;
+type ForkWriter = WriteVolume<Disk<ImageFork>>;
+type Change = fn(&mut ForkWriter) -> Result<()>;
 
 const FILE_KEPT: [u8; 9000] = [7; 9000];
 
@@ -28,11 +31,12 @@ fn image(layout: &Layout, build: impl FnOnce(&mut Writer)) -> (FileVolume, Geome
     let mut volume = WriteVolume::mount(device.clone()).unwrap();
     build(&mut volume);
     volume.unmount().unwrap();
-    (device.snapshot(), geometry)
+    (device.into_volume(), geometry)
 }
 
-fn same(before: &FileVolume, after: &FileVolume, what: &str) {
-    if let Some(at) = before.differences(after, 512).first() {
+#[track_caller]
+fn same(before: &FileVolume, after: &Disk<impl BlockDevice>, what: &str) {
+    if let Some(at) = after.first_difference(before) {
         panic!("{what}: the image changed, first at byte {at:#x}");
     }
 }
@@ -42,19 +46,19 @@ fn same(before: &FileVolume, after: &FileVolume, what: &str) {
 fn refused(
     image: &FileVolume,
     what: &str,
-    change: impl FnOnce(&mut Writer) -> Result<()>,
+    change: impl FnOnce(&mut ForkWriter) -> Result<()>,
 ) -> Error {
-    let device = Disk::new(image.snapshot());
+    let device = Disk::fork(image);
     let mut volume = WriteVolume::mount(device.clone()).unwrap();
     let error = change(&mut volume).expect_err(what);
     let closed = volume.unmount();
-    same(image, &device.snapshot(), what);
+    same(image, &device, what);
     closed.expect(what);
     error
 }
 
 #[track_caller]
-fn no_space(image: &FileVolume, what: &str, change: impl FnOnce(&mut Writer) -> Result<()>) {
+fn no_space(image: &FileVolume, what: &str, change: impl FnOnce(&mut ForkWriter) -> Result<()>) {
     let error = refused(image, what, change);
     assert!(matches!(error, Error::NoSpace), "{what}: {error:?}");
 }
@@ -425,7 +429,7 @@ fn a_second_bitmap_shorter_than_the_heap_is_refused_at_mount() {
     let device = Disk::new(image.snapshot());
     let mounted = WriteVolume::mount(device.clone()).map(drop);
     assert!(mounted.is_err(), "the second bitmap is too short");
-    same(&image, &device.snapshot(), "mount");
+    same(&image, &device, "mount");
 }
 
 #[test]
@@ -559,14 +563,14 @@ fn a_format_the_device_s_blocks_cannot_take_leaves_the_old_volume() {
         ..Default::default()
     };
     assert!(mkfs::format(&device, &options).is_err());
-    same(&image, &device.snapshot(), "format");
+    same(&image, &device, "format");
     let options = mkfs::FormatOptions {
         size_bytes: Some(image.len() * 2),
         ..Default::default()
     };
     let device = Disk::new(image.snapshot());
     assert!(mkfs::format(&device, &options).is_err());
-    same(&image, &device.snapshot(), "format past the end");
+    same(&image, &device, "format past the end");
     WriteVolume::mount(device).unwrap().unmount().unwrap();
 }
 
@@ -599,7 +603,7 @@ fn too_many_overlapping_claims_refuse_further_changes() {
         ));
     }
     volume.unmount().unwrap();
-    same(&bytes, &device.snapshot(), "claim scan refusal");
+    same(&bytes, &device, "claim scan refusal");
 }
 
 #[test]
@@ -640,20 +644,20 @@ fn a_claim_scan_reuses_fat_windows_across_fragmented_files() {
 
 #[test]
 fn a_failed_flush_of_root_growth_keeps_the_replaced_name() {
-    use fs_core::{BlockDevice, BlockRead};
+    use fs_core::BlockRead;
 
     struct FlushFails {
-        memory: Disk,
+        disk: Disk,
         root_fat: usize,
     }
 
     impl BlockRead for FlushFails {
         fn size_bytes(&self) -> u64 {
-            self.memory.size_bytes()
+            self.disk.size_bytes()
         }
 
         fn read_at(&self, offset: u64, output: &mut [u8]) -> fs_core::Result<()> {
-            self.memory.read_at(offset, output)
+            self.disk.read_at(offset, output)
         }
     }
 
@@ -663,13 +667,13 @@ fn a_failed_flush_of_root_growth_keeps_the_replaced_name() {
         }
 
         fn write_at(&self, offset: u64, data: &[u8]) -> fs_core::Result<()> {
-            self.memory.write_at(offset, data)
+            self.disk.write_at(offset, data)
         }
 
         fn flush(&self) -> fs_core::Result<()> {
             // Mounting is allowed. Refuse the flush once the root has
             // grown and its first FAT entry points to another cluster.
-            let entry = self.memory.snapshot().read(self.root_fat as u64, 4);
+            let entry = self.disk.read(self.root_fat as u64, 4);
             if u32::from_le_bytes(entry.try_into().unwrap()) < 0xffff_fff8 {
                 return Err(fs_core::Error::Custom(
                     "injected growth flush failure".into(),
@@ -689,10 +693,10 @@ fn a_failed_flush_of_root_growth_keeps_the_replaced_name() {
     let raw = with_vendor_entries(&raw, 1);
     bytes.write(at as u64, &raw);
     let (target, original) = set_of(&bytes, &geometry, "dst");
-    let memory = Disk::new(bytes);
+    let disk = Disk::new(bytes);
     let root_fat = geometry.fat_offset * geometry.sector + 4 * geometry.root as usize;
     let mut volume = WriteVolume::mount(FlushFails {
-        memory: memory.clone(),
+        disk: disk.clone(),
         root_fat,
     })
     .unwrap();
@@ -700,8 +704,5 @@ fn a_failed_flush_of_root_growth_keeps_the_replaced_name() {
         volume.rename("/src", "/dst"),
         Err(Error::Device(_))
     ));
-    assert_eq!(
-        memory.snapshot().read(target as u64, original.len()),
-        original
-    );
+    assert_eq!(disk.read(target as u64, original.len()), original);
 }
