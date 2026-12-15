@@ -15,7 +15,7 @@
 // test crate's root (`crate::support`) or under the fuzz targets' `shared`
 // module (`crate::shared::support`), so name it through `super`.
 pub use super::support::FileVolume;
-use fs_core::test_support::ImageDevice;
+use fs_core::test_support::{ImageDevice, ImageFork};
 use fs_core::{BlockDevice, BlockRead};
 use std::ops::Deref;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -24,10 +24,9 @@ use std::sync::Arc;
 /// A volume on disk as a writable device, with the faults and limits the
 /// write tests inject. Clones share the volume, the fault budget and the read
 /// counts.
-#[derive(Clone)]
-pub struct Disk {
-    volume: Arc<FileVolume>,
-    device: Arc<ImageDevice>,
+pub struct Disk<Device = ImageDevice> {
+    volume: FileVolume,
+    device: Arc<Device>,
     /// Writes left before every later write fails; `u64::MAX` never fails.
     pub writes_left: Arc<AtomicU64>,
     pub writable: bool,
@@ -40,9 +39,43 @@ pub struct Disk {
 
 impl Disk {
     pub fn new(volume: FileVolume) -> Self {
+        let device = volume.device();
+        Self::with_device(volume, device)
+    }
+
+    /// A blank volume of `length` bytes, reading as zeros.
+    pub fn blank(tag: &str, length: u64) -> Self {
+        Self::new(FileVolume::new(tag, length))
+    }
+
+    /// The volume as it is now, copied on disk.
+    pub fn snapshot(&self) -> FileVolume {
+        self.volume.snapshot()
+    }
+
+    /// A device of its own over a copy of the volume as it is now, with no
+    /// faults and no reads counted.
+    pub fn copy(&self) -> Disk {
+        Disk::new(self.snapshot())
+    }
+
+    /// Keep the volume for a subsequent reader or external tool.
+    pub fn into_volume(self) -> FileVolume {
+        self.volume
+    }
+}
+
+impl Disk<ImageFork> {
+    pub fn fork(volume: &FileVolume) -> Self {
+        Self::with_device(volume.clone(), volume.fork())
+    }
+}
+
+impl<Device: BlockDevice> Disk<Device> {
+    fn with_device(volume: FileVolume, device: Device) -> Self {
         Self {
-            device: Arc::new(volume.device()),
-            volume: Arc::new(volume),
+            device: Arc::new(device),
+            volume,
             writes_left: Arc::new(AtomicU64::new(u64::MAX)),
             writable: true,
             block: 512,
@@ -50,9 +83,8 @@ impl Disk {
         }
     }
 
-    /// A blank volume of `length` bytes, reading as zeros.
-    pub fn blank(tag: &str, length: u64) -> Self {
-        Self::new(FileVolume::new(tag, length))
+    pub fn first_difference(&self, before: &FileVolume) -> Option<u64> {
+        before.first_difference(self.device.as_ref())
     }
 
     /// Read calls and bytes so far.
@@ -75,21 +107,23 @@ impl Disk {
         }
         Ok(())
     }
+}
 
-    /// The volume as it is now, copied on disk.
-    pub fn snapshot(&self) -> FileVolume {
-        self.volume.snapshot()
-    }
-
-    /// A device of its own over a copy of the volume as it is now, with no
-    /// faults and no reads counted.
-    pub fn copy(&self) -> Disk {
-        Disk::new(self.snapshot())
+impl<Device> Clone for Disk<Device> {
+    fn clone(&self) -> Self {
+        Self {
+            volume: self.volume.clone(),
+            device: Arc::clone(&self.device),
+            writes_left: Arc::clone(&self.writes_left),
+            writable: self.writable,
+            block: self.block,
+            reads: Arc::clone(&self.reads),
+        }
     }
 }
 
 /// The volume itself: read a structure with `read`, plant bytes with `write`,
-/// compare with `same_as` or `differences`.
+/// compare with `differences`.
 impl Deref for Disk {
     type Target = FileVolume;
     fn deref(&self) -> &FileVolume {
@@ -97,12 +131,12 @@ impl Deref for Disk {
     }
 }
 
-impl BlockRead for Disk {
+impl<Device: BlockDevice> BlockRead for Disk<Device> {
     fn read_at(&self, offset: u64, output: &mut [u8]) -> fs_core::Result<()> {
         assert_eq!(offset % 512, 0, "reads are whole sectors");
         assert_eq!(output.len() % 512, 0, "reads are whole sectors");
         self.aligned(offset, output.len())?;
-        let size = self.volume.len();
+        let size = self.device.size_bytes();
         if offset
             .checked_add(output.len() as u64)
             .is_none_or(|end| end > size)
@@ -122,11 +156,11 @@ impl BlockRead for Disk {
     }
 
     fn size_bytes(&self) -> u64 {
-        self.volume.len()
+        self.device.size_bytes()
     }
 }
 
-impl BlockDevice for Disk {
+impl<Device: BlockDevice> BlockDevice for Disk<Device> {
     fn write_at(&self, offset: u64, data: &[u8]) -> fs_core::Result<()> {
         if !self.writable {
             return Err(fs_core::Error::ReadOnly);
@@ -143,7 +177,7 @@ impl BlockDevice for Disk {
         assert_eq!(data.len() % 512, 0, "writes are whole sectors");
         if offset
             .checked_add(data.len() as u64)
-            .is_none_or(|end| end > self.volume.len())
+            .is_none_or(|end| end > self.device.size_bytes())
         {
             return Err(fs_core::Error::OutOfBounds {
                 offset,
