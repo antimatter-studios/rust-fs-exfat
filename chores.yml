@@ -13,8 +13,7 @@ chore_min_version: 0.19.0
 #   chore siblings     check out ../rust-fs-core and ../fs-linux-test-harness
 #                      at their pinned refs
 #   chore tools        install and verify what the HOST needs: ripgrep,
-#                      python3, and the VM (Vagrant, QEMU, KVM/HVF). NOT
-#                      exfatprogs
+#                      python3, and the VM (QEMU and KVM/HVF). NOT exfatprogs
 #   chore fixtures     build test-disks/*.img: formatted by mkfs.exfat and
 #                      populated by the kernel's exfat driver in the harness
 #                      VM, each with a manifest and the kernel's listing
@@ -629,12 +628,15 @@ tasks:
     # seven lines and 476 bytes, the same room the cache guard left.
     # The one-stream check of the guest suite adds one `ok` line: 58 /
     # 3,195 measured the same way, which 64 / 3,600 still holds.
+    # CI measured 71 lines / 3,742 bytes with all scripts passing, including
+    # the QEMU CI guard's banner and verdict (#348).
+    # https://github.com/antimatter-studios/rust-fs-exfat/actions/runs/49509583135/job/152420710822
     cmds:
       - |
         set -eu
         # Several shell checks parse YAML; validate their shared Python dependency first.
         scripts/tools.sh --check >/dev/null
-        bash ../rust-fs-core/scripts/tier.sh --refuse-skips scripts scripts 64 3600 -- bash -c '
+        bash ../rust-fs-core/scripts/tier.sh --refuse-skips scripts scripts 71 3742 -- bash -c '
           set -eu
           for t in tests/scripts/*.sh; do
             echo "== $t"

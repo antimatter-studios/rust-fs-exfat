@@ -147,6 +147,7 @@ env:
   # own: every Linux job here runs as a user with passwordless sudo, and a
   # caller that is already root passes an empty string instead.
   CI_APT_WRAPPER: sudo
+  FLTH_ENGINE: qemu
   # Keep the shared guest within the runner's 4 GiB per-job limit. The
   # harness's default profile boots 8 GiB, and a Ryzen runner running the
   # guest suite in it stops answering.
@@ -427,9 +428,9 @@ jobs:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
     # ONE HARNESS GUEST FOR EVERY VM TIER. The fixtures, the Linux oracles
     # previously ran in separate jobs, and each paid the whole VM
-    # setup again: QEMU and Vagrant on the runner, the box, the guest's boot
-    # and provisioning (scripts/vm-setup.sh's packages and its relan/exfat
-    # build), the host toolchain and the cargo downloads. That setup was
+    # setup again: QEMU on the runner, the guest's boot and provisioning
+    # (scripts/vm-setup.sh's packages and its relan/exfat build), the host
+    # toolchain and the cargo downloads. That setup was
     # most of what each wrote to disk (fixtures alone, 2.3 GB of a 17 GB
     # run). The harness keeps one shared guest per host and applies a
     # consumer's setup once per boot, so here it is paid once:
@@ -496,13 +497,8 @@ jobs:
         # non-UTF-8 xattr name (fs-linux-test-harness #274). The tag must
         # match LINUX_HARNESS_REF in chores.yml.
         uses: antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@latest
-      - name: KVM, QEMU and Vagrant
-        id: vm-host
+      - name: KVM and QEMU
         run: ../fs-linux-test-harness/scripts/ci-setup-linux.sh
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.vagrant.d/boxes
-          key: ${{ steps.vm-host.outputs.box-cache-key }}
       - name: chore tools
         run: chore tools
       - name: The fixtures key
@@ -669,14 +665,8 @@ jobs:
         # non-UTF-8 xattr name (fs-linux-test-harness #274). The ref must
         # match LINUX_HARNESS_REF in chores.yml.
         uses: antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@latest
-      - name: KVM, QEMU and Vagrant
-        id: vm-host
+      - name: KVM and QEMU
         run: ../fs-linux-test-harness/scripts/ci-setup-linux.sh
-      - name: Cache the Vagrant box
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.vagrant.d/boxes
-          key: ${{ steps.vm-host.outputs.box-cache-key }}
       # NO RUST ON THE HOST, deliberately: the guest has its own pinned
       # toolchain. A host cargo here would only hide the guest's toolchain
       # going missing.
