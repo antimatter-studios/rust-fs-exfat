@@ -77,7 +77,7 @@ measured 34,300-byte cap covers this case without another budget increase.
 | wasm | CI run 43105817721, ubuntu, cold wasm32 build: 84 lines, 2946 bytes; 2026-11-11 the browser build under Node, local macOS, cold wasm32 build: 41 lines, 1476 bytes, 1 test (7 lines warm) | 86 lines, 3100 bytes | 1 |
 | package | 4 lines, 207 bytes: one line per check | 20 lines, 1000 bytes, allowing a failure's assertion lines | Not counted: it prints no test count |
 | fuzz | 10 lines, 538 bytes: one verdict per target | 40 lines, 4000 bytes, allowing an error line per target | A target's run fails below one input per second |
-| scripts | 2026-11-14 (#187), fourteen files on top of #208: 40 lines, 2287 bytes, one `== name` line and one verdict per file; 2026-11-11, six files: 23 lines, 1305 bytes | 42 lines, 2420 bytes, room for one more file | Each file fails itself; `set -e` stops at the first |
+| scripts | [CI run 49509583135, job 152420710822](https://github.com/antimatter-studios/rust-fs-exfat/actions/runs/49509583135/job/152420710822), all scripts passed with the QEMU CI guard's banner and verdict, 71 lines / 3742 bytes | 71 lines, 3742 bytes | Each file fails itself; `set -e` stops at the first |
 | cli | 2026-11-11, three files: 15 lines, 666 bytes, three of them doctor's staged paths | 20 lines, 900 bytes, room for one more file | 60 of the 64 checks |
 | semver | 2026-11-11, passing against main: 14 lines, 631 bytes, fixed rather than per item | 40 lines, 4000 bytes; a failing run lists every broken item and is not held to it | cargo-semver-checks prints its own check count |
 
