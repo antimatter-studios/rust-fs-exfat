@@ -66,11 +66,6 @@ exclude = ["fuzz"]
 name = "integration"
 path = "tests/main.rs"
 
-# Core's C ABI is opt-in, not inherited from the plain core dependency.
-[[test]]
-name = "ffi_is_opt_in"
-path = "tests/ffi_is_opt_in.rs"
-
 # The fuzz watchdog can terminate the process and owns a global panic hook.
 [[test]]
 name = "fuzz_decoders"

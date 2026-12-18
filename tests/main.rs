@@ -24,6 +24,7 @@ mod cli_write;
 mod conformance;
 mod directory;
 mod exfatprogs;
+mod ffi_is_opt_in;
 mod file;
 mod fixture_support;
 #[cfg(feature = "test-support")]
