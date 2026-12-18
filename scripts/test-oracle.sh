@@ -284,7 +284,7 @@ PY
     detach_receipt
     /usr/bin/hdiutil attach -blocksize "$sector" -readonly -nomount -plist "$image" > "$directory/attach.plist"
     accept_receipt
-    EXFAT_ORACLE_DEVICE="$device" EXFAT_ORACLE_SECTOR="$sector" EXFAT_ORACLE_DIR="$directory" cargo test --locked --features cli,test-support --test macos_device -- --nocapture
+    EXFAT_ORACLE_DEVICE="$device" EXFAT_ORACLE_SECTOR="$sector" EXFAT_ORACLE_DIR="$directory" cargo test --locked --features cli,ffi,test-support --test macos_device -- --nocapture
     detach_receipt
     cp "$image" "$directory/populated-$sector.dmg"
 done
@@ -313,7 +313,7 @@ with open(sys.argv[2], 'w') as output:
 PY
     detach_receipt
 done
-EXFAT_ORACLE_DIR="$directory" cargo test --locked --features cli,test-support --test macos_fixtures -- --nocapture
+EXFAT_ORACLE_DIR="$directory" cargo test --locked --features cli,ffi,test-support --test macos_fixtures -- --nocapture
 for sector in 512 4096; do
     image="$directory/reencoded-fixtures-$sector.dmg"
     [ -f "$image" ] && [ ! -L "$image" ]
@@ -327,7 +327,7 @@ done
 # and read back through the read-only macOS driver as this crate recorded it.
 for sector in 512 4096; do
     image="$directory/written-$sector.dmg"
-    EXFAT_ORACLE_DIR="$directory" EXFAT_ORACLE_SECTOR="$sector" cargo test --locked --features cli,test-support --test macos_write -- --nocapture
+    EXFAT_ORACLE_DIR="$directory" EXFAT_ORACLE_SECTOR="$sector" cargo test --locked --features cli,ffi,test-support --test macos_write -- --nocapture
     [ -f "$image" ] && [ ! -L "$image" ]
     /usr/bin/hdiutil attach -blocksize "$sector" -readonly -nomount -plist "$image" > "$directory/attach.plist"
     accept_receipt
@@ -372,7 +372,7 @@ image="$directory/raw-written-512.dmg"
 cp "$directory/populated-512.dmg" "$image"
 /usr/bin/hdiutil attach -blocksize 4096 -nomount -nobrowse -plist "$image" > "$directory/attach.plist"
 accept_receipt
-EXFAT_ORACLE_DEVICE="$device" EXFAT_ORACLE_DIR="$directory" cargo test --locked --features cli,test-support --test macos_raw_write -- --nocapture
+EXFAT_ORACLE_DEVICE="$device" EXFAT_ORACLE_DIR="$directory" cargo test --locked --features cli,ffi,test-support --test macos_raw_write -- --nocapture
 detach_receipt
 /usr/bin/hdiutil attach -blocksize 512 -readonly -nomount -plist "$image" > "$directory/attach.plist"
 accept_receipt

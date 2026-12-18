@@ -37,7 +37,7 @@ mutations = {
 raw_binding = 'image="$directory/raw-written-512.dmg"\n'
 raw_copy = 'cp "$directory/populated-512.dmg" "$image"\n'
 raw_attach = '/usr/bin/hdiutil attach -blocksize 4096 -nomount -nobrowse -plist "$image" > "$directory/attach.plist"\n'
-raw_producer = 'EXFAT_ORACLE_DEVICE="$device" EXFAT_ORACLE_DIR="$directory" cargo test --locked --features cli,test-support --test macos_raw_write -- --nocapture\n'
+raw_producer = 'EXFAT_ORACLE_DEVICE="$device" EXFAT_ORACLE_DIR="$directory" cargo test --locked --features cli,ffi,test-support --test macos_raw_write -- --nocapture\n'
 mutations.update({
     'raw-foreign-source': source.replace(raw_copy, 'cp "$HOME/foreign.dmg" "$image"\n'),
     'raw-foreign-image': source.replace(raw_binding + raw_copy, raw_copy + raw_binding),

@@ -57,7 +57,7 @@ variants = {
     'unowned-device-test': source.replace("device=''\n", "device=''\n" + next(line.strip() for line in source.splitlines() if line.strip().startswith('EXFAT_ORACLE_DEVICE=')) + '\n', 1),
     'foreign-device-test': source.replace('EXFAT_ORACLE_DEVICE="$device"', 'EXFAT_ORACLE_DEVICE="$foreign"'),
     'other-device-test': source.replace('--test macos_device --', '--test other_device --'),
-    'missing-written-producer': source.replace('    EXFAT_ORACLE_DIR="$directory" EXFAT_ORACLE_SECTOR="$sector" cargo test --locked --features cli,test-support --test macos_write -- --nocapture\n', ''),
+    'missing-written-producer': source.replace('    EXFAT_ORACLE_DIR="$directory" EXFAT_ORACLE_SECTOR="$sector" cargo test --locked --features cli,ffi,test-support --test macos_write -- --nocapture\n', ''),
     'foreign-written-image': source.replace('image="$directory/written-$sector.dmg"', 'image="$foreign"'),
     'writable-written-image': source.replace('-readonly -nobrowse -mountpoint "$directory/written-mount-$sector"', '-nobrowse -mountpoint "$directory/written-mount-$sector"'),
     'written-mount-elsewhere': source.replace('-readonly -nobrowse -mountpoint "$directory/mount-$sector"', '-readonly -nobrowse -mountpoint "$directory/written-mount-$sector"', 1),

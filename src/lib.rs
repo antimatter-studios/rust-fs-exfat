@@ -47,6 +47,7 @@ mod write_support;
 
 pub mod boot;
 #[allow(unsafe_code)]
+#[cfg(feature = "ffi")]
 pub mod capi;
 pub mod check;
 #[cfg(feature = "cli")]
@@ -67,10 +68,12 @@ pub mod mkfs;
 pub mod path;
 pub mod primitives;
 pub mod salvage;
+#[cfg(all(any(unix, windows), any(feature = "cli", feature = "ffi")))]
+mod system;
 pub mod timestamp;
 pub mod volume;
 pub mod write;
-#[cfg(any(unix, windows))]
+#[cfg(all(any(unix, windows), any(feature = "cli", feature = "ffi")))]
 mod write_claim;
 
 #[cfg(test)]

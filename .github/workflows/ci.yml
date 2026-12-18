@@ -353,6 +353,11 @@ jobs:
       # this phase's memory peak, to compare with the test phase's (#269).
       - name: chore build
         run: bash scripts/ci-unit-memory.sh chore build
+      - name: the built library defines every function its headers declare
+        # `ffi` is opt-in (#641): a staticlib built without it has no C entry
+        # points, and only the archive itself can show that. The core header
+        # comes from the sibling checkout at `main`.
+        run: bash ../rust-fs-core/scripts/check-c-abi-symbols.sh "${CARGO_TARGET_DIR:-target}/debug/libfs_exfat.a" include/fs_exfat.h ../rust-fs-core/include/fs_core.h
       - name: chore test:unit
         id: tier
         env:

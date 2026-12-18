@@ -26,13 +26,14 @@ refuse() {
 refuse 'writable surface outside the write module, the formatter and the C ABI' \
     'BlockDevice|write_at|is_writable|OpenOptions|std::fs::write|open_rw|open_best_effort|OwnedRwSlice|CallbackDevice' src --glob '*.rs' --glob '!write.rs' --glob '!write_*.rs' --glob '!capi.rs' \
     --glob '!src/mkfs.rs' --glob '!src/capi/mkfs.rs' --glob '!src/cli/mkfs.rs'
-refuse 'unsafe code is confined to the C ABI boundary' \
-    '\bunsafe\b|#\[(allow|expect)\([^]]*unsafe_code' src --glob '*.rs' --glob '!capi.rs' --glob '!src/capi/mkfs.rs' --glob '!lib.rs'
+refuse 'unsafe code is confined to the C ABI boundary and the OS calls write_claim needs' \
+    '\bunsafe\b|#\[(allow|expect)\([^]]*unsafe_code' src --glob '*.rs' --glob '!capi.rs' --glob '!src/capi/mkfs.rs' --glob '!src/system.rs' --glob '!lib.rs'
 refuse 'unsafe code is forbidden in the library entry point' \
     '\bunsafe\b' src/lib.rs
 grep -Fxq '#![deny(unsafe_code)]' src/lib.rs
 [ "$(grep -Fc '#[allow(unsafe_code)]' src/lib.rs)" -eq 1 ]
-grep -A1 -Fx '#[allow(unsafe_code)]' src/lib.rs | grep -Fxq 'pub mod capi;'
+grep -A2 -Fx '#[allow(unsafe_code)]' src/lib.rs | grep -Fxq '#[cfg(feature = "ffi")]'
+grep -A2 -Fx '#[allow(unsafe_code)]' src/lib.rs | grep -Fxq 'pub mod capi;'
 refuse 'writing is not an optional feature; the read-only APIs are read-only by type' \
     '^write[[:space:]]*=' Cargo.toml
 grep -q 'ReadOnlyDevice<Device>' src/device.rs

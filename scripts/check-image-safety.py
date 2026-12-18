@@ -57,10 +57,10 @@ def check(source):
     windows_producer = '/usr/bin/python3 scripts/build-windows-oracle.py "$image" "$directory/reference-$sector.dmg" "$sector"'
     windows_attach = '/usr/bin/hdiutil attach -blocksize "$sector" -readonly -nobrowse -mountpoint "$directory/windows-mount-$sector" -plist "$image" > "$directory/attach.plist"'
     fixture_regular = '[ -f "$image" ] && [ ! -L "$image" ]'
-    fixture_test = 'EXFAT_ORACLE_DIR="$directory" cargo test --locked --features cli,test-support --test macos_fixtures -- --nocapture'
+    fixture_test = 'EXFAT_ORACLE_DIR="$directory" cargo test --locked --features cli,ffi,test-support --test macos_fixtures -- --nocapture'
     fixture_attach = '/usr/bin/hdiutil attach -blocksize "$sector" -readonly -nomount -plist "$image" > "$directory/attach.plist"'
     written_binding = 'image="$directory/written-$sector.dmg"'
-    written_producer = 'EXFAT_ORACLE_DIR="$directory" EXFAT_ORACLE_SECTOR="$sector" cargo test --locked --features cli,test-support --test macos_write -- --nocapture'
+    written_producer = 'EXFAT_ORACLE_DIR="$directory" EXFAT_ORACLE_SECTOR="$sector" cargo test --locked --features cli,ffi,test-support --test macos_write -- --nocapture'
     checkpoint_kind = "case \"$kind\" in ''|*[!a-z-]*) exit 1 ;; esac"
     checkpoint_binding = 'image="$directory/checkpoint-$sector-$kind.dmg"'
     checkpoint_check = 'if /sbin/fsck_exfat -n "$device" > "$directory/checkpoint-$sector-$kind.txt" 2>&1; then'
@@ -69,7 +69,7 @@ def check(source):
     raw_binding = 'image="$directory/raw-written-512.dmg"'
     raw_copy = 'cp "$directory/populated-512.dmg" "$image"'
     raw_attach = '/usr/bin/hdiutil attach -blocksize 4096 -nomount -nobrowse -plist "$image" > "$directory/attach.plist"'
-    raw_producer = 'EXFAT_ORACLE_DEVICE="$device" EXFAT_ORACLE_DIR="$directory" cargo test --locked --features cli,test-support --test macos_raw_write -- --nocapture'
+    raw_producer = 'EXFAT_ORACLE_DEVICE="$device" EXFAT_ORACLE_DIR="$directory" cargo test --locked --features cli,ffi,test-support --test macos_raw_write -- --nocapture'
     raw_check_attach = '/usr/bin/hdiutil attach -blocksize 512 -readonly -nomount -plist "$image" > "$directory/attach.plist"'
     raw_mount_attach = '/usr/bin/hdiutil attach -blocksize 512 -readonly -nobrowse -mountpoint "$directory/raw-written-mount" -plist "$image" > "$directory/attach.plist"'
     raw_attachments = (raw_attach, raw_check_attach, raw_mount_attach)
@@ -89,7 +89,7 @@ def check(source):
     }
     device_commands = {
         query,
-        'EXFAT_ORACLE_DEVICE="$device" EXFAT_ORACLE_SECTOR="$sector" EXFAT_ORACLE_DIR="$directory" cargo test --locked --features cli,test-support --test macos_device -- --nocapture',
+        'EXFAT_ORACLE_DEVICE="$device" EXFAT_ORACLE_SECTOR="$sector" EXFAT_ORACLE_DIR="$directory" cargo test --locked --features cli,ffi,test-support --test macos_device -- --nocapture',
         '/sbin/newfs_exfat -R -S "$sector" -b 4096 -v M1ORACLE "$device" | tee "$directory/format-$sector.txt"',
         '/sbin/fsck_exfat -n "$device"',
         '/sbin/fsck_exfat -n "$device" | tee "$directory/written-fsck-$sector.txt"',

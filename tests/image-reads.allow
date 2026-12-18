@@ -4,6 +4,7 @@
 # and its reason must start with "Not a disk image:".
 # path<TAB>exact source line<TAB>occurrences<TAB>reason; stale entries fail the guard.
 tests/check/deviations.rs	let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/spec-rules.md"))	1	Not a disk image: the checked-in Markdown specification rule table, parsed row by row.
+tests/ffi_is_opt_in.rs	std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("read {}: {e}", p.display()))	1	Not a disk image: Cargo.toml manifest and src/lib.rs source, parsed as TOML and searched for the capi gate.
 tests/fixture_support/mod.rs	let text = std::fs::read_to_string(fixture(&format!("{image}.manifest"))).unwrap();	1	Not a disk image: a fixture's text manifest or tree listing, parsed into keys and entries.
 tests/fixture_support/mod.rs	&std::fs::read_to_string(path).unwrap(),	1	Not a disk image: a fixture's text manifest or tree listing, parsed into keys and entries.
 tests/fuzz_decoders.rs	(name, std::fs::read(&path).unwrap())	1	Not a disk image: a libFuzzer corpus seed (fuzz input, under 6 KB), replayed through the fuzz entry points, which take libFuzzer's &[u8].

@@ -4,7 +4,7 @@ mod file;
 mod fuzz_seeds;
 #[path = "../support/image.rs"]
 mod image_support;
-#[cfg(feature = "cli")]
+#[cfg(all(feature = "cli", feature = "ffi"))]
 mod interfaces;
 mod metadata;
 mod path;
