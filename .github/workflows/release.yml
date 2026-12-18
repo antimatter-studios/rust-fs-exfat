@@ -97,19 +97,19 @@ jobs:
     uses: ./.github/workflows/ci.yml
 
   # THE RELEASE TARBALL is rust-fs-core's release-cli workflow, called here
-  # (#481). It builds the multi-call binary natively on darwin-arm64 and
-  # linux-x86_64, packages it with `../rust-fs-core/scripts/package-cli.sh` from what
+  # (#481). It builds the multi-call binary natively on darwin-arm64,
+  # linux-x86_64 and linux-arm64, packages it with `../rust-fs-core/scripts/package-cli.sh` from what
   # Cargo.toml's [package.metadata.package-cli] declares -- bin/rust-fs-exfat,
   # fs.exfat and fsck.exfat as relative symlinks to it, the man pages and
   # completions the binary writes, share/rust-fs-exfat/CAVEATS and
-  # LICENSE -- and checks it; then its one write job attests both tarballs
+  # LICENSE -- and checks it; then its one write job attests the tarballs
   # and attaches them to this tag's release. This repository once carried
   # its own copy of all of that, and the family's copies drifted.
   #
   # Pinned to a commit SHA, with the tag it stood for beside it: the called
   # workflow runs with the grants below, and a tag can be moved. core-ref
   # is the tag chores.yml pins the sibling to, and toolchain the one
-  # rust-toolchain.toml pins; tests/ci_profile.rs holds all three to that.
+  # rust-toolchain.toml pins.
   #
   # The attestation is signed by the called workflow, so a download is
   # checked with `gh attestation verify <tarball> --repo
@@ -121,7 +121,7 @@ jobs:
       contents: write
       id-token: write
       attestations: write
-    uses: antimatter-studios/rust-fs-core/.github/workflows/release-cli.yml@fa097c1d5c6dc28aaffdcbfcce68213561486f69 # v0.4.6
+    uses: antimatter-studios/rust-fs-core/.github/workflows/release-cli.yml@194332d50feb9b2ae540457b46c7a7d0cd8065ae # v0.7.1
     with:
       core-ref: latest
       toolchain: 1.95.0
