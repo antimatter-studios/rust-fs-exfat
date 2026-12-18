@@ -104,6 +104,6 @@ export TMPDIR="$scratch_mount"
 # not keep their order, and scripts/test-outcomes.py names each test by the
 # header above it (run 46487626794: tests/salvage.rs's header landed inside
 # tests/read_only.rs's tests). `2>&1` here puts both in one pipe, in order.
-cargo test --locked --profile test-opt --no-fail-fast --features cli,test-support "${targets[@]}" "$@" 2>&1
+cargo test --locked --profile test-opt --no-fail-fast --features cli,ffi,test-support "${targets[@]}" "$@" 2>&1
 cargo test --locked --profile test-opt --all-features --doc 2>&1
 echo "== in-guest suite: $(( $(date +%s) - started ))s"

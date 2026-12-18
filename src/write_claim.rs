@@ -139,7 +139,7 @@ fn claim_windows(path: &Path, ask: Ask) -> Result<Claim> {
         return Ok(Claim { _held: None, notes });
     }
     let file = std::fs::File::open(path)?;
-    match crate::capi::system::lock_last_byte(&file) {
+    match crate::system::lock_last_byte(&file) {
         Ok(()) => {}
         Err(TryLockError::WouldBlock) => {
             return Err(Error::InUse("another process holds a lock on it".into()))
@@ -334,7 +334,7 @@ mod unix {
     /// `LOOP_GET_STATUS64`, which needs no more than a readable loop device.
     #[cfg(target_os = "linux")]
     fn loop_status(node: &Path) -> io::Result<LoopStatus> {
-        let info = crate::capi::system::loop_info(&File::open(node)?)?;
+        let info = crate::system::loop_info(&File::open(node)?)?;
         Ok(LoopStatus {
             dev: info[0],
             ino: info[1],
@@ -1082,7 +1082,7 @@ mod macos {
         stat: impl Fn(&Path) -> Option<Identity>,
     ) -> io::Result<Option<String>> {
         let canonical = std::fs::canonicalize(path)?;
-        Ok(crate::capi::system::mounts()?
+        Ok(crate::system::mounts()?
             .into_iter()
             .find_map(|(source, at)| {
                 let same = source.starts_with('/')

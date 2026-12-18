@@ -11,7 +11,9 @@ mod memory_support;
 mod scale_support;
 use support as base;
 mod boot;
+#[cfg(feature = "ffi")]
 mod capi;
+#[cfg(feature = "ffi")]
 mod capi_write;
 mod check;
 #[cfg(feature = "cli")]
