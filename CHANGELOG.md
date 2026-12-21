@@ -2,6 +2,19 @@
 
 No releases yet. Pending changes live in changelog.d/.
 
+## [0.4.1] — 2026-12-21
+
+### Changed
+
+- **The C ABI is behind an `ffi` feature, off by default** (#641). `capi`
+  and rust-fs-core's `ffi` module beneath it compile only with
+  `features = ["ffi"]`, so a Rust crate depending on this one no longer
+  links a second copy of core's `fs_core_*` symbols. A consumer of the C
+  ABI (the static library and `include/fs_exfat.h`) must now ask for
+  `ffi`; `chore staticlib` does. The crate adopts rust-fs-core 0.7.1, and
+  the OS calls `write_claim` needs live in `src/system.rs`, outside the C
+  ABI.
+
 ## [0.4.0] — 2026-12-16
 
 ### Added
