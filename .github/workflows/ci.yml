@@ -1375,7 +1375,8 @@ jobs:
   # suite's command line runs from the checkout, as `chore test:cli` runs it.
   #
   # The suite needs jq, and a Windows runner has none under that name, so the
-  # checksum-verified Windows build is put on PATH first.
+  # checksum-verified Windows build is put on PATH first, from a kept copy
+  # when there is one (.github/actions/jq-windows).
   cli-windows-x86_64-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
     needs: changes
@@ -1414,19 +1415,7 @@ jobs:
         with:
           toolchain: 1.95.0
       - name: jq, which the suite reads every report with
-        shell: pwsh
-        run: |
-          $dir = Join-Path $env:RUNNER_TEMP 'exfat-cli-test-tools'
-          New-Item -ItemType Directory -Force -Path $dir | Out-Null
-          $jq = Join-Path $dir 'jq.exe'
-          # jq 1.7.1 publishes no windows-arm64 asset, and Windows on ARM
-          # runs an x64 image under its own emulation.
-          Invoke-WebRequest -Uri 'https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-windows-amd64.exe' -OutFile $jq
-          $expected = '7451fbbf37feffb9bf262bd97c54f0da558c63f0748e64152dd87b0a07b6d6ab'
-          if ((Get-FileHash -Algorithm SHA256 $jq).Hash.ToLowerInvariant() -ne $expected) { throw 'jq checksum mismatch' }
-          & $jq --version
-          if ($LASTEXITCODE -ne 0) { throw 'jq failed to start' }
-          $dir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+        uses: ./rust-fs-exfat/.github/actions/jq-windows
       # As the release builds them. package-cli.sh refuses a binary that
       # imports VCRUNTIME140.dll, so this job proves the flag removes it.
       - name: Build the tools
@@ -1508,19 +1497,7 @@ jobs:
         with:
           toolchain: 1.95.0
       - name: jq, which the suite reads every report with
-        shell: pwsh
-        run: |
-          $dir = Join-Path $env:RUNNER_TEMP 'exfat-cli-test-tools'
-          New-Item -ItemType Directory -Force -Path $dir | Out-Null
-          $jq = Join-Path $dir 'jq.exe'
-          # jq 1.7.1 publishes no windows-arm64 asset, and Windows on ARM
-          # runs an x64 image under its own emulation.
-          Invoke-WebRequest -Uri 'https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-windows-amd64.exe' -OutFile $jq
-          $expected = '7451fbbf37feffb9bf262bd97c54f0da558c63f0748e64152dd87b0a07b6d6ab'
-          if ((Get-FileHash -Algorithm SHA256 $jq).Hash.ToLowerInvariant() -ne $expected) { throw 'jq checksum mismatch' }
-          & $jq --version
-          if ($LASTEXITCODE -ne 0) { throw 'jq failed to start' }
-          $dir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+        uses: ./rust-fs-exfat/.github/actions/jq-windows
       # As the release builds them. package-cli.sh refuses a binary that
       # imports VCRUNTIME140.dll, so this job proves the flag removes it.
       - name: Build the tools
