@@ -5,6 +5,9 @@ name: ci
 # template, the VM half included: fixtures built in the harness guest, the
 # Linux oracles called in the same guest.
 #
+#   run-pipeline  whether this run does the work at all: false only for a
+#                 draft without the label `run-pipeline:true`. Every other
+#                 job waits for it, and ci-ok fails when it says false.
 #   changes       which profile this event runs (scripts/ci-plan.sh: full
 #                 for a ready pull request whose diff touches code and for a
 #                 "red:" one, quick for a documentation-only diff, and full
@@ -88,19 +91,16 @@ on:
   # one stack, based on the layer below it, not on main; with `branches:
   # [main]` every layer but the bottom one would run nothing.
   #
-  # THE DRAFT SWITCH (the rollout of rust-fs-ext4#723). A draft takes no
-  # runner, and marking it ready for review starts the pipeline: GitHub's
-  # default types leave ready_for_review out, so every job that could take
-  # a runner alone carries the guard below, which is false on a draft.
-  # converted_to_draft is listed for the other direction: without it,
-  # turning a pull request back into a draft starts nothing, and the run
-  # before it keeps its runners until it ends. Listed, that switch starts
-  # a run the same guard skips, in the concurrency group the run it
-  # supersedes holds (the action does not enter the group), so the skipped
-  # run cancels it. A red: pull request's group never cancels, so its run
-  # stays as the evidence it is.
+  # DRAFTS (#357; rust-fs-core#640, the owner's decision of 2026-12-17). A
+  # draft runs this pipeline only while it carries the label
+  # `run-pipeline:true`; the run-pipeline job below decides, once per run.
+  # GitHub's default types leave out what changes that answer:
+  # ready_for_review and converted_to_draft, and labeled and unlabeled.
+  # converted_to_draft also frees runners: its run joins the concurrency
+  # group of the one it supersedes and cancels it. A red: pull request's
+  # group never cancels, so its run stays as the evidence it is.
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, labeled, unlabeled]
   # CALLABLE, so the release runs THIS gate on the tag's commit instead of
   # keeping a second copy of the test jobs (.github/workflows/release.yml's
   # `gate`). A call takes the caller's event, a tag push, so the plan is the
@@ -169,8 +169,42 @@ env:
   CI_GATE_NON_GATING: "vm-gate vm guest-smoke-gate guest-smoke images-gate images test-arm64-gate test-arm64 oracle-macos-gate oracle-macos cli-windows-x86_64-gate cli-windows-x86_64 cli-windows-arm64-gate cli-windows-arm64 cli-gate cli ci-ok-gate"
 
 jobs:
+  # THE RUN-PIPELINE GATE (#357; rust-fs-core#640). The one place a run
+  # decides whether it does the work: every other job is gated on this
+  # answer. It says false only for a draft pull request without the label
+  # `run-pipeline:true`; then only ci-ok runs besides, and it FAILS, naming
+  # why, because a skipped required check reads as passing. The label runs a
+  # draft's whole pipeline, so its red commit can be shown red.
+  # tests/scripts/test-ci-draft-switch.sh runs the decide step for every event.
+  run-pipeline:
+    # A hosted runner: the gate runner's job-started hook refuses any job
+    # not named gate or <work job>-gate, and this job is named run-pipeline.
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    # No checkout, so the workflow's working directory does not exist.
+    defaults:
+      run:
+        working-directory: .
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          LABELLED: ${{ contains(github.event.pull_request.labels.*.name, 'run-pipeline:true') }}
+        run: |
+          # Default: run. Only a draft without the label is held back.
+          run=true
+          if [ "$EVENT" = pull_request ] && [ "$DRAFT" = true ] && [ "$LABELLED" != true ]; then
+            run=false
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "run-pipeline=$run (event=$EVENT draft=$DRAFT label=$LABELLED)" >> "$GITHUB_STEP_SUMMARY"
+
   changes-gate:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: needs.run-pipeline.outputs.run == 'true'
+    needs: run-pipeline
     runs-on: antimatter-vps-gate
     defaults:
       run:
@@ -183,9 +217,9 @@ jobs:
         run: runner-gate pick linux-x64
 
   changes:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: needs.run-pipeline.outputs.run == 'true'
     name: changes (which profile, and does it need the full pipeline?)
-    needs: changes-gate
+    needs: [run-pipeline, changes-gate]
     runs-on: ${{ needs.changes-gate.outputs.runner }}
     timeout-minutes: 10
     outputs:
@@ -267,7 +301,8 @@ jobs:
         run: bash scripts/report-peak-memory.sh
 
   unit-gate:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: needs.run-pipeline.outputs.run == 'true'
+    needs: run-pipeline
     runs-on: antimatter-vps-gate
     defaults:
       run:
@@ -280,9 +315,9 @@ jobs:
         run: runner-gate pick linux-x64
 
   unit:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: needs.run-pipeline.outputs.run == 'true'
     name: unit (no tools, no fixtures)
-    needs: unit-gate
+    needs: [run-pipeline, unit-gate]
     runs-on: ${{ needs.unit-gate.outputs.runner }}
     timeout-minutes: 30
     env:
@@ -416,8 +451,8 @@ jobs:
         run: bash scripts/report-peak-memory.sh
 
   vm-gate:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
-    needs: changes
+    if: (needs.run-pipeline.outputs.run == 'true') && needs.changes.outputs.profile == 'full'
+    needs: [run-pipeline, changes]
     runs-on: antimatter-vps-gate
     defaults:
       run:
@@ -430,7 +465,7 @@ jobs:
         run: runner-gate pick linux-x64-kvm
 
   vm:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
+    if: (needs.run-pipeline.outputs.run == 'true') && needs.changes.outputs.profile == 'full'
     # ONE HARNESS GUEST FOR EVERY VM TIER. The fixtures, the Linux oracles
     # previously ran in separate jobs, and each paid the whole VM
     # setup again: QEMU on the runner, the guest's boot and provisioning
@@ -451,7 +486,7 @@ jobs:
     #              made unusable first, so a test that ran a tool on the host
     #              would fail here as well as in tests/test_contract.rs.
     name: vm (fixtures and Linux oracles in one guest, x86_64 KVM)
-    needs: [changes, vm-gate]
+    needs: [run-pipeline, changes, vm-gate]
     runs-on: ${{ needs.vm-gate.outputs.runner }}
     timeout-minutes: 180
     steps:
@@ -619,8 +654,8 @@ jobs:
         run: bash scripts/report-peak-memory.sh
 
   guest-smoke-gate:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
-    needs: changes
+    if: (needs.run-pipeline.outputs.run == 'true') && needs.changes.outputs.profile == 'full'
+    needs: [run-pipeline, changes]
     runs-on: antimatter-vps-gate
     defaults:
       run:
@@ -633,7 +668,7 @@ jobs:
         run: runner-gate pick linux-x64-kvm
 
   guest-smoke:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
+    if: (needs.run-pipeline.outputs.run == 'true') && needs.changes.outputs.profile == 'full'
     # THE IN-GUEST PATH, WITHOUT THE SUITE. `chore test:vm` compiled and ran
     # every Linux tier a second time inside the guest, and every one of those
     # tests already runs in the jobs here: the second run found nothing and
@@ -642,7 +677,7 @@ jobs:
     # answers, a loop device can be made and an exit status comes back --
     # and scripts/guest-smoke.sh checks exactly that.
     name: guest smoke (the guest boots and the guest tooling answers)
-    needs: [changes, guest-smoke-gate]
+    needs: [run-pipeline, changes, guest-smoke-gate]
     runs-on: ${{ needs.guest-smoke-gate.outputs.runner }}
     timeout-minutes: 30
     steps:
@@ -702,8 +737,8 @@ jobs:
         run: bash scripts/report-peak-memory.sh
 
   images-gate:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
-    needs: [changes, vm]
+    if: (needs.run-pipeline.outputs.run == 'true') && needs.changes.outputs.profile == 'full'
+    needs: [run-pipeline, changes, vm]
     runs-on: antimatter-vps-gate
     defaults:
       run:
@@ -716,13 +751,13 @@ jobs:
         run: runner-gate pick linux-x64
 
   images:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
+    if: (needs.run-pipeline.outputs.run == 'true') && needs.changes.outputs.profile == 'full'
     # chore test:images (#122): the strict reader, the audit and salvage on
     # every fixture against the kernel's listing, with only the fixtures
     # artifact present. No VM and no exfatprogs; test-arm64 and oracle-macos
     # run the same tier on their architectures.
     name: images (x86_64, fixtures artifact, no VM)
-    needs: [changes, vm, images-gate]
+    needs: [run-pipeline, changes, vm, images-gate]
     runs-on: ${{ needs.images-gate.outputs.runner }}
     timeout-minutes: 30
     steps:
@@ -815,8 +850,8 @@ jobs:
         run: bash scripts/report-peak-memory.sh
 
   test-arm64-gate:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
-    needs: [changes, vm]
+    if: (needs.run-pipeline.outputs.run == 'true') && needs.changes.outputs.profile == 'full'
+    needs: [run-pipeline, changes, vm]
     runs-on: antimatter-vps-gate
     defaults:
       run:
@@ -829,11 +864,11 @@ jobs:
         run: runner-gate pick linux-arm64
 
   test-arm64:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
+    if: (needs.run-pipeline.outputs.run == 'true') && needs.changes.outputs.profile == 'full'
     name: test (aarch64, no KVM on this runner)
     # No KVM, so no VM: lint, the unit tier, and test:images over the
     # fixtures artifact (#122).
-    needs: [changes, vm, test-arm64-gate]
+    needs: [run-pipeline, changes, vm, test-arm64-gate]
     runs-on: ${{ needs.test-arm64-gate.outputs.runner }}
     timeout-minutes: 30
     steps:
@@ -944,8 +979,8 @@ jobs:
         run: bash scripts/report-peak-memory.sh
 
   oracle-macos-gate:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
-    needs: [changes, vm]
+    if: (needs.run-pipeline.outputs.run == 'true') && needs.changes.outputs.profile == 'full'
+    needs: [run-pipeline, changes, vm]
     runs-on: antimatter-vps-gate
     defaults:
       run:
@@ -958,10 +993,10 @@ jobs:
         run: runner-gate pick macos-arm64
 
   oracle-macos:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
+    if: (needs.run-pipeline.outputs.run == 'true') && needs.changes.outputs.profile == 'full'
     name: oracle-macos (macOS newfs_exfat, fsck_exfat and driver)
     # test:images runs here too (#122): the fixtures read on macOS.
-    needs: [changes, vm, oracle-macos-gate]
+    needs: [run-pipeline, changes, vm, oracle-macos-gate]
     runs-on: ${{ needs.oracle-macos-gate.outputs.runner }}
     timeout-minutes: 45
     env:
@@ -1067,7 +1102,8 @@ jobs:
         run: bash scripts/report-peak-memory.sh
 
   checks-gate:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: needs.run-pipeline.outputs.run == 'true'
+    needs: run-pipeline
     runs-on: antimatter-vps-gate
     defaults:
       run:
@@ -1089,9 +1125,9 @@ jobs:
   # The job limit is the sum of the six jobs' largest observed times (28 minutes in the 34 hours
   # to 2026-12-02) plus setup, not the sum of their old limits (140).
   checks:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: needs.run-pipeline.outputs.run == 'true'
     name: checks (msrv, semver, package, wasm32, provenance, scripts)
-    needs: checks-gate
+    needs: [run-pipeline, checks-gate]
     runs-on: ${{ needs.checks-gate.outputs.runner }}
     timeout-minutes: 45
     env:
@@ -1277,8 +1313,8 @@ jobs:
         if: ${{ !cancelled() }}
         run: bash scripts/report-peak-memory.sh
   cli-gate:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
-    needs: changes
+    if: (needs.run-pipeline.outputs.run == 'true') && needs.changes.outputs.profile == 'full'
+    needs: [run-pipeline, changes]
     runs-on: antimatter-vps-gate
     defaults:
       run:
@@ -1291,9 +1327,9 @@ jobs:
         run: runner-gate pick linux-x64
 
   cli:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
+    if: (needs.run-pipeline.outputs.run == 'true') && needs.changes.outputs.profile == 'full'
     name: cli (the installed tools, on PATH)
-    needs: [changes, cli-gate]
+    needs: [run-pipeline, changes, cli-gate]
     runs-on: ${{ needs.cli-gate.outputs.runner }}
     timeout-minutes: 30
     steps:
@@ -1377,8 +1413,8 @@ jobs:
   # The suite needs jq, and a Windows runner has none under that name, so the
   # checksum-verified Windows build is put on PATH first.
   cli-windows-x86_64-gate:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
-    needs: changes
+    if: (needs.run-pipeline.outputs.run == 'true') && needs.changes.outputs.profile == 'full'
+    needs: [run-pipeline, changes]
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     defaults:
@@ -1391,9 +1427,9 @@ jobs:
         run: runner-gate pick windows-x64
 
   cli-windows-x86_64:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
+    if: (needs.run-pipeline.outputs.run == 'true') && needs.changes.outputs.profile == 'full'
     name: cli (Windows x86_64, the release zip's tools on PATH)
-    needs: [changes, cli-windows-x86_64-gate]
+    needs: [run-pipeline, changes, cli-windows-x86_64-gate]
     runs-on: ${{ needs.cli-windows-x86_64-gate.outputs.runner }}
     timeout-minutes: 45
     steps:
@@ -1471,8 +1507,8 @@ jobs:
         run: bash scripts/report-peak-memory.sh
 
   cli-windows-arm64-gate:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
-    needs: changes
+    if: (needs.run-pipeline.outputs.run == 'true') && needs.changes.outputs.profile == 'full'
+    needs: [run-pipeline, changes]
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     defaults:
@@ -1485,9 +1521,9 @@ jobs:
         run: runner-gate pick windows-arm64
 
   cli-windows-arm64:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
+    if: (needs.run-pipeline.outputs.run == 'true') && needs.changes.outputs.profile == 'full'
     name: cli (Windows arm64, the release zip's tools on PATH)
-    needs: [changes, cli-windows-arm64-gate]
+    needs: [run-pipeline, changes, cli-windows-arm64-gate]
     runs-on: ${{ needs.cli-windows-arm64-gate.outputs.runner }}
     timeout-minutes: 45
     steps:
@@ -1565,8 +1601,8 @@ jobs:
         run: bash scripts/report-peak-memory.sh
 
   image-safety-gate:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    needs: changes
+    if: needs.run-pipeline.outputs.run == 'true'
+    needs: [run-pipeline, changes]
     defaults:
       run:
         working-directory: .
@@ -1579,11 +1615,11 @@ jobs:
         run: runner-gate pick linux-x64
 
   image-safety:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: needs.run-pipeline.outputs.run == 'true'
     defaults:
       run:
         working-directory: .
-    needs: [changes, image-safety-gate]
+    needs: [run-pipeline, changes, image-safety-gate]
     runs-on: ${{ needs.image-safety-gate.outputs.runner }}
     timeout-minutes: 5
     steps:
@@ -1607,8 +1643,8 @@ jobs:
         run: bash scripts/report-peak-memory.sh
 
   ci-ok-gate:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (!(cancelled() && github.event_name == 'pull_request' && !startsWith(github.event.pull_request.title, 'red:')))
-    needs: [changes-gate, changes, unit-gate, unit, vm-gate, vm, guest-smoke-gate, guest-smoke, images-gate, images, test-arm64-gate, test-arm64, oracle-macos-gate, oracle-macos, cli-windows-x86_64-gate, cli-windows-x86_64, cli-windows-arm64-gate, cli-windows-arm64, cli-gate, cli, checks-gate, checks, image-safety-gate, image-safety]
+    if: (needs.run-pipeline.outputs.run == 'true') && (!(cancelled() && github.event_name == 'pull_request' && !startsWith(github.event.pull_request.title, 'red:')))
+    needs: [run-pipeline, changes-gate, changes, unit-gate, unit, vm-gate, vm, guest-smoke-gate, guest-smoke, images-gate, images, test-arm64-gate, test-arm64, oracle-macos-gate, oracle-macos, cli-windows-x86_64-gate, cli-windows-x86_64, cli-windows-arm64-gate, cli-windows-arm64, cli-gate, cli, checks-gate, checks, image-safety-gate, image-safety]
     runs-on: antimatter-vps-gate
     defaults:
       run:
@@ -1621,7 +1657,7 @@ jobs:
         run: runner-gate pick linux-x64
 
   ci-ok:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (!(cancelled() && github.event_name == 'pull_request' && !startsWith(github.event.pull_request.title, 'red:')))
+    if: ${{ !(cancelled() && github.event_name == 'pull_request' && !startsWith(github.event.pull_request.title, 'red:')) }}
     name: ci-ok
     # As always(), so a failed, skipped or cancelled job fails the gate
     # instead of skipping it (GitHub counts a skipped required check as
@@ -1637,7 +1673,7 @@ jobs:
     # it. tests/scripts/test-red-runs-uncancelled.sh evaluates this per event.
     # Every job above. scripts/ci-ok.sh judges the same list, and
     # tests/scripts/test-ci-profile.sh holds the two equal.
-    needs: [changes-gate, changes, unit-gate, unit, vm-gate, vm, guest-smoke-gate, guest-smoke, images-gate, images, test-arm64-gate, test-arm64, oracle-macos-gate, oracle-macos, cli-windows-x86_64-gate, cli-windows-x86_64, cli-windows-arm64-gate, cli-windows-arm64, cli-gate, cli, checks-gate, checks, image-safety-gate, image-safety, ci-ok-gate]
+    needs: [run-pipeline, changes-gate, changes, unit-gate, unit, vm-gate, vm, guest-smoke-gate, guest-smoke, images-gate, images, test-arm64-gate, test-arm64, oracle-macos-gate, oracle-macos, cli-windows-x86_64-gate, cli-windows-x86_64, cli-windows-arm64-gate, cli-windows-arm64, cli-gate, cli, checks-gate, checks, image-safety-gate, image-safety, ci-ok-gate]
     runs-on: ${{ needs.ci-ok-gate.outputs.runner || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
@@ -1668,8 +1704,16 @@ jobs:
           # only where that plan made one, and refuses a missing plan.
           PROFILE: ${{ needs.changes.outputs.profile }}
           CODE: ${{ needs.changes.outputs.code }}
+          # run-pipeline's answer (#357). Not true means the pipeline did not
+          # run -- a draft without the label -- and that is a failure, never
+          # a skip: a skipped required check reads as passing.
+          RUN: ${{ needs.run-pipeline.outputs.run }}
         run: |
           set -euo pipefail
+          if [ "$RUN" != true ]; then
+            echo "::error::the pipeline did not run (a draft without the run-pipeline:true label); add the label to run it, or mark the pull request ready for review"
+            exit 1
+          fi
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key) \(.value.result)"' | bash scripts/ci-ok.sh
       # THE PEAK, EVEN WHEN THE JOB FAILED: stops the sampler the job started
       # and fails a job that held more than its 4 GiB.
