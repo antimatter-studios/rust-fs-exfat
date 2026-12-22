@@ -93,6 +93,10 @@ def core_checkout(steps):
             return i
     return -1
 
+# The run-pipeline gate's answer, which every job but run-pipeline and ci-ok
+# is behind (tests/scripts/test-ci-draft-switch.sh).
+RUN = "needs.run-pipeline.outputs.run == 'true'"
+
 def chore_tasks(run):
     return re.findall(r"(?:^|[\s;&|(])chore\s+([a-z][a-z0-9:-]*)", run or "")
 
@@ -134,12 +138,13 @@ if not ok:
 else:
     superseded = ("!(cancelled() && github.event_name == 'pull_request' && "
                   "!startsWith(github.event.pull_request.title, 'red:'))")
-    # Behind the draft switch (tests/scripts/test-ci-draft-switch.sh): false
-    # on a draft pull request, and the superseded-run condition on every
-    # other run.
-    ready = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
-    if str(ok.get("if", "")).strip() != "(%s) && (%s)" % (ready, superseded):
-        problems.append("ci-ok does not carry the draft switch and ci-gate's superseded-run condition `if: (%s) && (%s)`" % (ready, superseded))
+    # Never behind the run-pipeline gate (tests/scripts/test-ci-draft-switch.sh):
+    # on a draft held back it runs and fails. Its runner's gate job is behind it.
+    if str(ok.get("if", "")).strip() != "${{ %s }}" % superseded:
+        problems.append("ci-ok does not carry ci-gate's superseded-run condition alone, `if: ${{ %s }}`" % superseded)
+    behind = "(%s) && (%s)" % (RUN, superseded)
+    if str((jobs.get("ci-ok-gate") or {}).get("if", "")).strip() != behind:
+        problems.append("ci-ok-gate does not carry `if: %s`" % behind)
     needs = ok.get("needs") or []
     needs = [needs] if isinstance(needs, str) else needs
     others = sorted(j for j in jobs if j != "ci-ok")
@@ -176,8 +181,7 @@ if not m:
     problems.append("scripts/ci-ok.sh has no full_only=\"...\" list")
 else:
     full_only = set(m.group(1).split())
-    want = ("(github.event_name != 'pull_request' || !github.event.pull_request.draft) "
-            "&& needs.changes.outputs.profile == 'full'")
+    want = "(%s) && needs.changes.outputs.profile == 'full'" % RUN
     if not full_only:
         problems.append("scripts/ci-ok.sh lists no full-only job")
     for name in sorted(full_only - set(jobs)):
@@ -224,7 +228,7 @@ for name, cls in classes.items():
         problems.append(f"{gate_name} must have one step, id pick, running `runner-gate pick {cls}`")
     if (gate.get("outputs") or {}).get("runner") != "${{ steps.pick.outputs.runner }}":
         problems.append(f"{gate_name} must publish runner from steps.pick")
-    if gate.get("if") != job.get("if"):
+    if name != "ci-ok" and gate.get("if") != job.get("if"):
         problems.append(f"{gate_name} must carry the same `if` as {name}")
     expr = "needs." + gate_name + ".outputs.runner"
     want = "${{ " + expr + (" || 'ubuntu-latest'" if name == "ci-ok" else "") + " }}"
@@ -325,25 +329,24 @@ for wf_name, doc in workflows.items():
         for s in steps(job):
             if "runner-gate.antimatter-studios.com" in str(s.get("run", "")):
                 problems.append(f"{wf_name} {jname} still picks a runner by hand")
-READY = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
 def is_resource_step(step):
     """The sampler and the report every job runs (every-job-reports-its-resources.sh
     guards them). They time and measure the job, so they are not part of what it checks."""
     run = str(step.get("run", ""))
     return (run.endswith("job-memory.sh start") or run.endswith("job-memory.sh report 4096")
             or run.endswith("report-peak-memory.sh"))
-def without_draft_guard(condition):
-    """The job's condition, less the draft switch in front of it. The switch
+def without_run_gate(condition):
+    """The job's condition, less the run-pipeline gate in front of it. The gate
     decides whether a runner is allocated, not whether the job runs for a
     change: a draft pull request is not a CI plan anything is judged on."""
-    if condition == READY:
+    if condition == RUN:
         return None
-    prefix = "(%s) && (" % READY
+    prefix = "(%s) && (" % RUN
     if str(condition).startswith(prefix) and str(condition).endswith(")"):
         return str(condition)[len(prefix):-1]
     return condition
 def image_safety_problem(job):
-    condition = without_draft_guard(job["if"]) if "if" in job else None
+    condition = without_run_gate(job["if"]) if "if" in job else None
     if condition is not None:
         return "image-safety must run on every CI plan"
     if "continue-on-error" in job:

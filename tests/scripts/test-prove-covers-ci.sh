@@ -84,6 +84,10 @@ for name, job in jobs.items():
         continue
     if name.endswith("-gate") and any(line.startswith("runner-gate pick ") for line in lines):
         omission = "*-gate"
+    elif name == "run-pipeline" and not raw_tiers(lines) and not any(
+            re.search(r"(?<![\w.-])chore\s", line) for line in lines):
+        # The gate decides whether the run does the work and does none itself.
+        omission = name
     elif name in {"changes", "ci-ok"} or re.search(r"\b(?:macos|windows)-", labels):
         omission = name
     else:

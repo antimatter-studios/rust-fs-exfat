@@ -147,6 +147,7 @@ tasks:
       - >-
         bash scripts/prove.sh
         --not-covered "*-gate: GitHub runner selection"
+        --not-covered "run-pipeline: GitHub event, draft state and label"
         --not-covered "changes: GitHub event and diff classification"
         --not-covered "ci-ok: GitHub job aggregation"
         --not-covered "oracle-macos: Apple tools and driver require macOS"
