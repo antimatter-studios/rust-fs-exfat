@@ -1374,9 +1374,10 @@ jobs:
   # No chore: chore has no Windows build, so the tool is built here and the
   # suite's command line runs from the checkout, as `chore test:cli` runs it.
   #
-  # The suite needs jq, and a Windows runner has none under that name, so the
-  # checksum-verified Windows build is put on PATH first, from a kept copy
-  # when there is one (.github/actions/jq-windows).
+  # The suite needs jq, and a Windows runner has none under that name, so
+  # rust-fs-core's install-jq puts the newest release on PATH first, checked
+  # against that release's checksums. An outage of the release host installs
+  # the last copy it verified and kept.
   cli-windows-x86_64-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.profile == 'full'
     needs: changes
@@ -1415,7 +1416,7 @@ jobs:
         with:
           toolchain: 1.95.0
       - name: jq, which the suite reads every report with
-        uses: ./rust-fs-exfat/.github/actions/jq-windows
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-jq@latest
       # As the release builds them. package-cli.sh refuses a binary that
       # imports VCRUNTIME140.dll, so this job proves the flag removes it.
       - name: Build the tools
@@ -1497,7 +1498,7 @@ jobs:
         with:
           toolchain: 1.95.0
       - name: jq, which the suite reads every report with
-        uses: ./rust-fs-exfat/.github/actions/jq-windows
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-jq@latest
       # As the release builds them. package-cli.sh refuses a binary that
       # imports VCRUNTIME140.dll, so this job proves the flag removes it.
       - name: Build the tools
