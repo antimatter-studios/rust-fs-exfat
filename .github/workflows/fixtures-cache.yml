@@ -31,7 +31,6 @@ env:
   RUSTUP_TOOLCHAIN: 1.95.0
   CARGO_TERM_COLOR: never
   CI_APT_WRAPPER: sudo
-  FLTH_ENGINE: qemu
   # Keep the shared guest within the runner's 4 GiB per-job limit, as ci.yml
   # does: the harness's default profile boots 8 GiB, and a Ryzen runner
   # running the guest suite in it stops answering.

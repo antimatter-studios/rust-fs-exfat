@@ -118,8 +118,10 @@ vars:
   # of forcing the guest down and refusing the profile.
   # v0.12.0: runner setup refreshes only the Ubuntu and HashiCorp package
   # indexes, so another vendor's outage cannot block installing the VM host.
+  # v0.17.0: the retired guest engine is removed; QEMU is the only engine
+  # and is the default, so no consumer selects one.
   # latest: follow the harness's moving release tag rather than a pin; it
-  # resolves to the newest release (v0.13.0 when this changed). Keep the
+  # resolves to the newest release (v0.17.0 when this changed). Keep the
   # install-virtiofsd action refs in .github/workflows on the same tag.
   LINUX_HARNESS_REF: latest
 
