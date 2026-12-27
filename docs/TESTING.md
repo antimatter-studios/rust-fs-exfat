@@ -20,7 +20,9 @@ exit status.
 ## Shared Linux guest
 
 The Linux tiers follow fs-linux-test-harness's `latest` release tag and always join the host's
-shared guest. No directory export is needed: each run attaches its own worktree
+shared guest. Version 0.17.0 removed the Vagrant engine: QEMU is the only
+engine and `FLTH_ENGINE` defaults to `qemu`, so no workflow or developer sets
+it. No directory export is needed: each run attaches its own worktree
 at `/repo` and its own share at `/share`. A tier or fixture build ends only its
 own session; the guest stays up for subsequent runs and other consumers.
 The lifecycle reaper handles unfinished boots and abandoned runs without

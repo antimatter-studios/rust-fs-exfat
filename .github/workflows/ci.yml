@@ -147,7 +147,6 @@ env:
   # own: every Linux job here runs as a user with passwordless sudo, and a
   # caller that is already root passes an empty string instead.
   CI_APT_WRAPPER: sudo
-  FLTH_ENGINE: qemu
   # Keep the shared guest within the runner's 4 GiB per-job limit. The
   # harness's default profile boots 8 GiB, and a Ryzen runner running the
   # guest suite in it stops answering.
