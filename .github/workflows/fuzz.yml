@@ -136,7 +136,7 @@ jobs:
       # every crash the earlier targets found.
       - name: Keep the reproducers
         if: failure() || cancelled()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         with:
           name: fuzz-artifacts
           path: rust-fs-exfat/fuzz/artifacts/
@@ -147,7 +147,7 @@ jobs:
       # this step's red would hide the real one (rust-fs-ext4 #306).
       - name: Keep the fuzz logs
         if: always() && steps.tier.outcome != 'skipped'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         with:
           name: tier-logs-fuzz
           path: rust-fs-exfat/tmp/logs/*.log
