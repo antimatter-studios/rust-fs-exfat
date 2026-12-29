@@ -19,7 +19,9 @@
 #      names, every `chore <task>` in a workflow names a task chores.yml
 #      has, and the unit job proves there are no fixture images before its
 #      tier runs.
-#   4. A tier-log upload waits for its tier: `if: always() &&
+#   4. Every upload uses rust-fs-core's waiting upload-artifact action (a
+#      direct actions/upload-artifact is refused), and a tier-log upload
+#      waits for its tier: `if: always() &&
 #      steps.tier.outcome != 'skipped'`, after a step with id `tier` that
 #      runs a task writing a tier log, named tier-logs-<job>, refusing an
 #      empty path (rust-fs-ext4 #306). A job that runs a tier keeps its log.
@@ -64,6 +66,14 @@ chores = (chores_doc.get("tasks") or {})
 # are named by their include's key; the file is a sibling's, not this tree's.
 included = set((chores_doc.get("includes") or {}).keys())
 workflows = {"ci.yml": ci, "fuzz.yml": fuzz}
+
+# rust-fs-core's shared upload action waits for the artifact service before
+# uploading once (rust-fs-core#680). Every upload goes through it; a direct
+# actions/upload-artifact is refused below.
+CORE_UPLOAD = "antimatter-studios/rust-fs-core/.github/actions/upload-artifact@"
+
+def upload_step(step):
+    return str(step.get("uses", "")).startswith(CORE_UPLOAD)
 
 def triggers(doc):
     t = doc.get("on", doc.get(True)) or {}
@@ -392,7 +402,7 @@ required = {
 vm_steps = steps(jobs.get("vm", {}))
 vm_tasks = [chore_tasks(s.get("run")) for s in vm_steps]
 built = next((i for i, ts in enumerate(vm_tasks) if "fixtures" in ts), None)
-handed = next((i for i, s in enumerate(vm_steps) if "upload-artifact" in str(s.get("uses", ""))
+handed = next((i for i, s in enumerate(vm_steps) if upload_step(s)
                and (s.get("with") or {}).get("name") == "fixtures"), None)
 poisoned = next((i for i, s in enumerate(vm_steps) if "exfatprogs unusable" in str(s.get("name", ""))), None)
 first_oracle = next((i for i, ts in enumerate(vm_tasks) if "test:oracle" in ts), None)
@@ -487,70 +497,96 @@ for gone in CHECKS:
     if gone in jobs or gone + "-gate" in jobs:
         problems.append(f"`{gone}` is still a job of its own beside the checks job")
 
-# 4. Tier-log uploads wait for their tier.
-for wf, doc in workflows.items():
-    for jname, job in (doc.get("jobs") or {}).items():
-        st = steps(job)
-        ids = [s.get("id") for s in st]
-        uploads = [i for i, s in enumerate(st)
-                   if "upload-artifact" in str(s.get("uses", ""))
-                   and "tmp/logs" in str((s.get("with") or {}).get("path", ""))]
-        # The guest smoke writes its log from a script, not from a chore
-        # tier: its upload still has to wait for that step and keep the log.
-        smoke_at = next((i for i, s in enumerate(st)
-                         if s.get("run", "").strip() == "bash scripts/guest-smoke.sh"), None)
-        if jname == "guest-smoke":
-            if smoke_at is None:
-                problems.append(f"{wf} {jname}: no step runs scripts/guest-smoke.sh")
+# 4. Every upload uses the shared action, and tier-log uploads wait for their tier.
+def tier_log_upload_problems(docs):
+    bad = []
+    for wf, doc in docs.items():
+        for jname, job in (doc.get("jobs") or {}).items():
+            st = steps(job)
+            ids = [s.get("id") for s in st]
+            for s in st:
+                uses = str(s.get("uses", ""))
+                if "upload-artifact" in uses and not upload_step(s):
+                    bad.append(f"{wf} {jname}: uploads directly with {uses!r}; use {CORE_UPLOAD}")
+                if upload_step(s) and "continue-on-error" in s:
+                    bad.append(f"{wf} {jname}: an upload step sets continue-on-error")
+            uploads = [i for i, s in enumerate(st)
+                       if upload_step(s)
+                       and "tmp/logs" in str((s.get("with") or {}).get("path", ""))]
+            # The guest smoke writes its log from a script, not from a chore
+            # tier: its upload still has to wait for that step and keep the log.
+            smoke_at = next((i for i, s in enumerate(st)
+                             if s.get("run", "").strip() == "bash scripts/guest-smoke.sh"), None)
+            if jname == "guest-smoke":
+                if smoke_at is None:
+                    bad.append(f"{wf} {jname}: no step runs scripts/guest-smoke.sh")
+                    continue
+                if not uploads:
+                    bad.append(f"{wf} {jname} runs the guest smoke and keeps no log")
+                for i in uploads:
+                    s = st[i]
+                    cond = re.sub(r"\s+", "", str(s.get("if", "")).replace("${{", "").replace("}}", ""))
+                    if cond != "always()":
+                        bad.append(f"{wf} {jname}: the smoke's log upload runs on `{s.get('if')}`, not `always()`")
+                    if smoke_at > i:
+                        bad.append(f"{wf} {jname}: the smoke's log upload comes before the smoke")
+                    w = s.get("with") or {}
+                    if w.get("if-no-files-found") != "error" or w.get("name") != f"tier-logs-{jname}":
+                        bad.append(f"{wf} {jname}: the smoke's log is not uploaded as tier-logs-{jname} "
+                                   "refusing an empty path")
                 continue
-            if not uploads:
-                problems.append(f"{wf} {jname} runs the guest smoke and keeps no log")
+            # A job runs one tier, id `tier`; the `checks` job runs several, each under its own id.
+            tier_ids = ["package", "semver", "wasm", "scripts"] if jname == "checks" else ["tier"]
+            tier_at = ids.index("tier") if "tier" in ids else None
+            for tid in (tier_ids if jname == "checks" else ([] if tier_at is None else ["tier"])):
+                at = ids.index(tid) if tid in ids else None
+                if at is None:
+                    bad.append(f"{wf} {jname}: no step with id `{tid}`")
+                    continue
+                tasks = chore_tasks(st[at].get("run"))
+                if not tasks or not writes_tier_log(tasks[-1]):
+                    bad.append(f"{wf} {jname}: the step with id `{tid}` runs no task that writes a tier log")
+            if (tier_at is not None or jname == "checks") and not uploads:
+                bad.append(f"{wf} {jname} runs a tier and keeps no tier log")
             for i in uploads:
                 s = st[i]
                 cond = re.sub(r"\s+", "", str(s.get("if", "")).replace("${{", "").replace("}}", ""))
-                if cond != "always()":
-                    problems.append(f"{wf} {jname}: the smoke's log upload runs on `{s.get('if')}`, not `always()`")
-                if smoke_at > i:
-                    problems.append(f"{wf} {jname}: the smoke's log upload comes before the smoke")
+                m = re.fullmatch(r"always\(\)&&steps\.([a-z0-9-]+)\.outcome!='skipped'", cond)
+                tid = m.group(1) if m else None
+                if tid is None or (jname != "checks" and tid != "tier") or (jname == "checks" and tid not in tier_ids):
+                    bad.append(f"{wf} {jname}: a tier-log upload runs on `{s.get('if')}`, "
+                               "not `always() && steps.<tier id>.outcome != 'skipped'`")
+                    tid = tid or "tier"
+                if tid not in ids or ids.index(tid) > i:
+                    bad.append(f"{wf} {jname}: a tier-log upload comes before its step with id `{tid}`")
                 w = s.get("with") or {}
-                if w.get("if-no-files-found") != "error" or w.get("name") != f"tier-logs-{jname}":
-                    problems.append(f"{wf} {jname}: the smoke's log is not uploaded as tier-logs-{jname} "
-                                    "refusing an empty path")
-            continue
-        # A job runs one tier, id `tier`; the `checks` job runs several, each under its own id.
-        tier_ids = ["package", "semver", "wasm", "scripts"] if jname == "checks" else ["tier"]
-        tier_at = ids.index("tier") if "tier" in ids else None
-        for tid in (tier_ids if jname == "checks" else ([] if tier_at is None else ["tier"])):
-            at = ids.index(tid) if tid in ids else None
-            if at is None:
-                problems.append(f"{wf} {jname}: no step with id `{tid}`")
-                continue
-            tasks = chore_tasks(st[at].get("run"))
-            if not tasks or not writes_tier_log(tasks[-1]):
-                problems.append(f"{wf} {jname}: the step with id `{tid}` runs no task that writes a tier log")
-        if (tier_at is not None or jname == "checks") and not uploads:
-            problems.append(f"{wf} {jname} runs a tier and keeps no tier log")
-        for i in uploads:
-            s = st[i]
-            cond = re.sub(r"\s+", "", str(s.get("if", "")).replace("${{", "").replace("}}", ""))
-            m = re.fullmatch(r"always\(\)&&steps\.([a-z0-9-]+)\.outcome!='skipped'", cond)
-            tid = m.group(1) if m else None
-            if tid is None or (jname != "checks" and tid != "tier") or (jname == "checks" and tid not in tier_ids):
-                problems.append(f"{wf} {jname}: a tier-log upload runs on `{s.get('if')}`, "
-                                "not `always() && steps.<tier id>.outcome != 'skipped'`")
-                tid = tid or "tier"
-            if tid not in ids or ids.index(tid) > i:
-                problems.append(f"{wf} {jname}: a tier-log upload comes before its step with id `{tid}`")
-            w = s.get("with") or {}
-            if w.get("if-no-files-found") != "error":
-                problems.append(f"{wf} {jname}: a tier-log upload does not refuse an empty path")
-            want = "tier-logs-fuzz" if wf == "fuzz.yml" else (f"tier-logs-{tid}" if jname == "checks" else f"tier-logs-{jname}")
-            if w.get("name") != want:
-                problems.append(f"{wf} {jname}: the tier logs are uploaded as {w.get('name')!r}, not {want!r}")
+                if w.get("if-no-files-found") != "error":
+                    bad.append(f"{wf} {jname}: a tier-log upload does not refuse an empty path")
+                want = "tier-logs-fuzz" if wf == "fuzz.yml" else (f"tier-logs-{tid}" if jname == "checks" else f"tier-logs-{jname}")
+                if w.get("name") != want:
+                    bad.append(f"{wf} {jname}: the tier logs are uploaded as {w.get('name')!r}, not {want!r}")
+    return bad
+
+problems += tier_log_upload_problems(workflows)
+# The guard refuses both a direct upload and a tier job that keeps no log.
+def is_any_upload(step):
+    return "upload-artifact" in str(step.get("uses", ""))
+
+direct = copy.deepcopy(ci)
+unit_upload = next(s for s in steps(direct["jobs"]["unit"]) if is_any_upload(s))
+unit_upload["uses"] = "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"
+if not any("uploads directly" in p
+           for p in tier_log_upload_problems({"ci.yml": direct, "fuzz.yml": fuzz})):
+    problems.append("the upload guard accepts a direct actions/upload-artifact")
+missing = copy.deepcopy(ci)
+missing["jobs"]["unit"]["steps"] = [s for s in steps(missing["jobs"]["unit"]) if not is_any_upload(s)]
+if not any("keeps no tier log" in p
+           for p in tier_log_upload_problems({"ci.yml": missing, "fuzz.yml": fuzz})):
+    problems.append("the upload guard accepts a tier job that keeps no tier log")
 
 # 5. fuzz.yml.
 fjob = (fuzz.get("jobs") or {}).get("fuzz") or {}
-repro = [s for s in steps(fjob) if "upload-artifact" in str(s.get("uses", ""))
+repro = [s for s in steps(fjob) if upload_step(s)
          and (s.get("with") or {}).get("name") == "fuzz-artifacts"]
 if not repro:
     problems.append("fuzz.yml uploads no fuzz-artifacts")
