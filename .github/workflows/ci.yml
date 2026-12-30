@@ -426,7 +426,7 @@ jobs:
         # the tier ran, though, or there is no log and this step's red hides
         # the real one (rust-fs-ext4 #306).
         if: always() && steps.tier.outcome != 'skipped'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         with:
           name: tier-logs-unit
           path: |
@@ -575,7 +575,7 @@ jobs:
           key: fixtures-${{ runner.os }}-${{ runner.arch }}-${{ steps.key.outputs.key }}
       - name: Pack the fixtures as a sparse archive
         run: bash scripts/sparse-fixtures.sh pack
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         with:
           name: fixtures
           path: rust-fs-exfat/tmp/fixtures.tar.gz
@@ -629,7 +629,7 @@ jobs:
           exit "$status"
       - name: Keep the tier logs
         if: always() && steps.tier.outcome != 'skipped'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         with:
           name: tier-logs-vm
           path: |
@@ -714,7 +714,7 @@ jobs:
       - name: Keep the tier log
         # The smoke writes its detail to tmp/logs/guest-smoke.log.
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         with:
           name: tier-logs-guest-smoke
           path: rust-fs-exfat/tmp/logs/guest-smoke.log
@@ -825,7 +825,7 @@ jobs:
           exit "$status"
       - name: Keep the tier logs
         if: always() && steps.tier.outcome != 'skipped'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         with:
           name: tier-logs-images
           path: |
@@ -954,7 +954,7 @@ jobs:
       - name: Keep the tier logs
         # Not before the tier ran: there is no log then (rust-fs-ext4 #306).
         if: always() && steps.tier.outcome != 'skipped'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         with:
           name: tier-logs-test-arm64
           path: |
@@ -1077,7 +1077,7 @@ jobs:
           exit "$status"
       - name: Keep the tier logs
         if: always() && steps.tier.outcome != 'skipped'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         with:
           name: tier-logs-oracle-macos
           path: |
@@ -1206,7 +1206,7 @@ jobs:
         run: chore check:semver
       - name: Keep the tier logs (semver)
         if: always() && steps.semver.outcome != 'skipped'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         with:
           name: tier-logs-semver
           path: rust-fs-exfat/tmp/logs/semver.log
@@ -1218,7 +1218,7 @@ jobs:
         run: chore test:package
       - name: Keep the tier logs (package)
         if: always() && steps.package.outcome != 'skipped'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         with:
           name: tier-logs-package
           path: rust-fs-exfat/tmp/logs/package.log
@@ -1258,7 +1258,7 @@ jobs:
           exit "$status"
       - name: Keep the tier logs (wasm)
         if: always() && steps.wasm.outcome != 'skipped'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         with:
           name: tier-logs-wasm
           path: |
@@ -1277,7 +1277,7 @@ jobs:
         run: chore test:scripts
       - name: Keep the tier logs (scripts)
         if: always() && steps.scripts.outcome != 'skipped'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         with:
           name: tier-logs-scripts
           path: rust-fs-exfat/tmp/logs/scripts.log
@@ -1377,7 +1377,7 @@ jobs:
         run: chore test:cli
       - name: Keep the tier logs
         if: always() && steps.tier.outcome != 'skipped'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         with:
           name: tier-logs-cli
           path: rust-fs-exfat/tmp/logs/*.log
