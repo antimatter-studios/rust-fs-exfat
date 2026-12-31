@@ -34,12 +34,14 @@ use crate::boot::{BootCopy, BootRegions};
 use crate::device::{AlignedDevice, Reader};
 use crate::directory::DirectoryEntry;
 use crate::path::Node;
-use crate::primitives::{BootSector, BootSectorHeader};
+use crate::primitives::{BootSector, BootSectorHeader, FatCopy, FatLayout};
 use crate::salvage::ExfatSalvage;
 use crate::timestamp::Timestamp as ExfatTimestamp;
 use crate::volume::Volume;
 use fs_core::layers::file::{DirEntry, FileAPI, Metadata, NodeKind, Timestamp};
-use fs_core::layers::primitive::{PrimitiveAPI, Structure, StructureRole};
+use fs_core::layers::primitive::{
+    AlternateCopy, AlternateCopySource, PrimitiveAPI, Structure, StructureRole,
+};
 use fs_core::layers::salvage::{
     self as shared, Damage, DamageKind, Extent, Integrity, SalvageError, Severity,
 };
@@ -592,6 +594,82 @@ impl PrimitiveAPI for ExfatVolume {
         }
         Ok(out)
     }
+
+    /// The mirror copy of a boot region or FAT range, as the boot fields
+    /// place it. The backup boot region mirrors the main one (section 2,
+    /// Table 3), and a TexFAT volume's Second FAT mirrors the First
+    /// (sections 3.1.16 and 4). A structure inside either region maps to the
+    /// same relative bytes of the other; nothing else has alternate copies
+    /// here. Both have no recorded sequence or time, and copies are not
+    /// judged valid: a stale or damaged copy is still readable evidence.
+    fn alternate_copies(&self, structure: &Structure) -> Result<Vec<AlternateCopy>, SalvageError> {
+        let Some(boot) = self.boot() else {
+            return Ok(Vec::new());
+        };
+        let region = boot.bytes_per_sector() * BOOT_REGION_SECTORS;
+        let main_boot = Extent::new(0, region);
+        let backup_boot = Extent::new(region, region);
+        let mut locations = Vec::new();
+        match structure.role {
+            StructureRole::Boot => {
+                if let Some(location) = mirrored_range(structure.location, main_boot, backup_boot) {
+                    locations.push(location);
+                }
+                if let Some(location) = mirrored_range(structure.location, backup_boot, main_boot) {
+                    locations.push(location);
+                }
+            }
+            StructureRole::AllocationMap => {
+                let layout = FatLayout::from_boot(boot);
+                if layout.length > 0 {
+                    let first = layout
+                        .offset(FatCopy::First)
+                        .map(|offset| Extent::new(offset, layout.length));
+                    let second = layout
+                        .offset(FatCopy::Second)
+                        .map(|offset| Extent::new(offset, layout.length));
+                    if let (Some(first), Some(second)) = (first, second) {
+                        if let Some(location) = mirrored_range(structure.location, first, second) {
+                            locations.push(location);
+                        } else if let Some(location) =
+                            mirrored_range(structure.location, second, first)
+                        {
+                            locations.push(location);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        let size = self.source.size_bytes();
+        Ok(locations
+            .into_iter()
+            .filter(|location| location.length > 0 && location.end().is_some_and(|end| end <= size))
+            .map(|location| AlternateCopy {
+                location,
+                source: AlternateCopySource::Mirror,
+                sequence: None,
+                recorded_at: None,
+            })
+            .collect())
+    }
+}
+
+/// The same relative bytes of `to` for a range inside `from`, when the range
+/// lies wholly inside `from` and its image lies wholly inside `to`.
+fn mirrored_range(location: Extent, from: Extent, to: Extent) -> Option<Extent> {
+    let end = location.end()?;
+    let from_end = from.end()?;
+    if location.length == 0 || location.offset < from.offset || end > from_end {
+        return None;
+    }
+    let relative = location.offset - from.offset;
+    if relative.checked_add(location.length)? > to.length {
+        return None;
+    }
+    let target = Extent::new(to.offset.checked_add(relative)?, location.length);
+    target.end()?;
+    Some(target)
 }
 
 fn timestamp(time: &ExfatTimestamp) -> Option<Timestamp> {
