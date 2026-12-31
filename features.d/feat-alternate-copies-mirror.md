@@ -1,0 +1,3 @@
+## Interfaces
+
+| Alternate copies of FAT and boot-region mirrors | Experimental; on a two-FAT volume `PrimitiveAPI::alternate_copies` returns the other FAT for a range inside the First or Second FAT, and for a range inside either boot region the other boot region, as `AlternateCopySource::Mirror` copies with no sequence or time; each listed copy reads as stored through `Salvage::read_extent`, and the conformance check passes over a damaged FAT; synthetic-only evidence, because macOS does not implement TexFAT | Unreleased (#457) | #457 | `src/layers.rs`, `tests/primitive_cases/shared_layers.rs` |
