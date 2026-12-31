@@ -634,12 +634,15 @@ tasks:
     # CI measured 71 lines / 3,742 bytes with all scripts passing, including
     # the QEMU CI guard's banner and verdict (#348).
     # https://github.com/antimatter-studios/rust-fs-exfat/actions/runs/49509583135/job/152420710822
+    # The draft-release guard adds its `== name` line and one PASS line,
+    # 2 lines / 150 bytes measured from its own output; 73 / 3,892 leaves the
+    # same headroom above the measured run (rust-fs-core#674, #675).
     cmds:
       - |
         set -eu
         # Several shell checks parse YAML; validate their shared Python dependency first.
         scripts/tools.sh --check >/dev/null
-        bash ../rust-fs-core/scripts/tier.sh --refuse-skips scripts scripts 71 3742 -- bash -c '
+        bash ../rust-fs-core/scripts/tier.sh --refuse-skips scripts scripts 73 3892 -- bash -c '
           set -eu
           for t in tests/scripts/*.sh; do
             echo "== $t"

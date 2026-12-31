@@ -14,9 +14,10 @@ on:
 # package, its attestation and the release stay here. What a tag adds is the
 # same full profile a push to main runs, because a tag is a push.
 #
-# EVERY JOB READS, AND ONE JOB WRITES (#329).
+# EVERY JOB READS, AND ONLY THE TWO JOBS THAT SHIP WRITE (#329).
 #
-# `contents: write` is held by the `cli` job alone, which calls
+# `contents: write` is held by `publish`, which creates the release as a
+# draft and uploads its .crate, and by the `cli` job, which calls
 # rust-fs-core's release-cli workflow; there, only its `attach` job holds
 # it, and that job checks nothing out. Every action here is pinned to
 # a commit SHA, with the tag it stood for beside it: a tag is a pointer its
@@ -109,7 +110,8 @@ jobs:
   # Pinned to a commit SHA, with the tag it stood for beside it: the called
   # workflow runs with the grants below, and a tag can be moved. core-ref
   # is the tag chores.yml pins the sibling to, and toolchain the one
-  # rust-toolchain.toml pins.
+  # rust-toolchain.toml pins. The pin is core v0.8.0, which carries the
+  # draft-create and publish-last interface (rust-fs-core#674, #675).
   #
   # The attestation is signed by the called workflow, so a download is
   # checked with `gh attestation verify <tarball> --repo
@@ -121,7 +123,7 @@ jobs:
       contents: write
       id-token: write
       attestations: write
-    uses: antimatter-studios/rust-fs-core/.github/workflows/release-cli.yml@194332d50feb9b2ae540457b46c7a7d0cd8065ae # v0.7.1
+    uses: antimatter-studios/rust-fs-core/.github/workflows/release-cli.yml@95594bd352781e0429f8bf0a969a9d3f6b7147be # v0.8.0
     with:
       core-ref: latest
       toolchain: 1.95.0
@@ -129,6 +131,11 @@ jobs:
       # tarball: the tools as a Windows user gets them, tested on Windows by
       # ci.yml's cli-windows jobs before anybody tags a release.
       windows: true
+      # The release is created as a draft with its .crate by `publish`
+      # (rust-fs-core#674, #675); release-cli's attach job refuses to publish
+      # it until it holds that crate and every tool, so it never becomes
+      # latest before the tools are attached.
+      crate: true
 
   publish-gate:
     needs: [verify-tag, ci]
@@ -148,7 +155,7 @@ jobs:
     permissions:
       id-token: write
       attestations: write
-      contents: read
+      contents: write
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -201,6 +208,14 @@ jobs:
         uses: antimatter-studios/agent-skills/.github/actions/changelog-notes@ed0b96812c5908478dcd84543debf4d5f8bf87e3
         with:
           tag: ${{ github.ref_name }}
+          output-file: ${{ runner.temp }}/release-notes.md
+      # PROVENANCE. `cargo publish` (Rust 1.95) leaves no `.crate` under
+      # target/package, so the crate is packaged here, on every run, the same
+      # packaging `cargo publish` does; cargo's archive is reproducible, so
+      # the file `cargo publish` uploads is this one.
+      - name: package the crate
+        shell: bash
+        run: cargo package --no-verify
       - name: cargo publish
         if: steps.already.outputs.published == 'false'
         env:
@@ -213,15 +228,42 @@ jobs:
         # pinned by that constraint, not by the local path checkout.
         run: cargo publish
 
-      # The attestation is over the `.crate` this publish built, so a download
-      # is checked with `gh attestation verify <crate> --repo
+      # Nothing is attested on trust: the file packaged above is compared
+      # with the checksum crates.io records for this version, so the
+      # attestation speaks for the crates.io download, not merely for a file
+      # that was on this runner. Core's script is the family's one copy.
+      - name: the packaged crate is the one crates.io serves
+        shell: bash
+        run: bash ../rust-fs-core/scripts/crate-is-on-crates-io.sh
+
+      # The attestation is over that `.crate`, so a download is checked with
+      # `gh attestation verify <crate> --repo
       # antimatter-studios/rust-fs-exfat`, which names this workflow as its
-      # signer. A version already on crates.io packaged nothing here, so the
-      # step is skipped with the publish above.
+      # signer. It runs whether or not this run published, so a re-run of a
+      # tag whose publish succeeded and whose attestation did not still attests.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        if: steps.already.outputs.published == 'false'
         with:
           subject-path: target/package/*.crate
+
+      # A DRAFT, SO ONLY release-cli PUBLISHES IT (rust-fs-core#674, #675).
+      # A public release is what an install from latest gets, so the release
+      # stays a draft until release-cli's attach job has uploaded every tool
+      # and checked the assets back from GitHub. `cli` passes `crate: true`,
+      # so that job refuses to publish until this crate is attached too.
+      - name: attach the crate to a draft GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release-notes.md"
+          else
+            gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+              --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release-notes.md"
+          fi
+          gh release upload "$GITHUB_REF_NAME" target/package/*.crate --clobber
       # THE PEAK, EVEN WHEN THE JOB FAILED: stops the sampler the job started
       # and fails a job that held more than its 4 GiB.
       - name: Memory the job held
